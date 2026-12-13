@@ -56,7 +56,7 @@ cmake --build build -j 4
 # pwsh -NoLogo -NoProfile -NonInteractive -File runtime/build_runtime.ps1
 
 # 2. Download a checkpoint from this repository (e.g. 7B 4x K(4) 2.0625 bpd)
-hf download inSeas0n/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm --local-dir ./models
+hf download jdendres93/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm --local-dir ./models
 
 # 3. Verify SHA-256 and run zero-Python inference directly by token IDs
 ./build/spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \

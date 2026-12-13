@@ -16,7 +16,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HF_DIR = REPO_ROOT / "hf"
-DEFAULT_REPO_ID = "inSeas0n/SphereLUT-Qwen2.5"
+DEFAULT_REPO_ID = "jdendres93/SphereLUT-Qwen2.5"
 
 
 def parse_checksums(path: Path) -> list[tuple[str, str]]:

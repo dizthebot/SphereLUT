@@ -10,7 +10,7 @@
   <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
-  <a href="https://huggingface.co/inSeas0n/SphereLUT-Qwen2.5"><img src="https://img.shields.io/badge/HuggingFace-SphereLUT--Qwen2.5-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
+  <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5"><img src="https://img.shields.io/badge/HuggingFace-SphereLUT--Qwen2.5-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/Code-MIT%20%7C%20Apache--2.0-01AD57?style=flat-square" alt="MIT or Apache-2.0"></a>
   <a href="LICENSE-DATA-CC0"><img src="https://img.shields.io/badge/Data-CC0--1.0-7472FE?style=flat-square" alt="CC0-1.0"></a>
   <a href="LICENSE-PAPER-CCBY4"><img src="https://img.shields.io/badge/Paper-CC--BY--4.0-E5A000?style=flat-square" alt="CC-BY-4.0"></a>
@@ -89,7 +89,7 @@ runtime\build\spherelut-cli.exe --compile-only
 
 ### 2. Run a Pre-Quantized `.slm` Checkpoint
 
-Pre-quantized Stage 5.2 QAT `.slm` binaries (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B` & `3B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`inSeas0n/SphereLUT-Qwen2.5`](https://huggingface.co/inSeas0n/SphereLUT-Qwen2.5).
+Pre-quantized Stage 5.2 QAT `.slm` binaries (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B` & `3B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`jdendres93/SphereLUT-Qwen2.5`](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5).
 
 ```bash
 # Zero-Python inference directly from token IDs (with mandatory SHA-256 check):
