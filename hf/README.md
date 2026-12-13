@@ -1,0 +1,77 @@
+---
+license: apache-2.0
+base_model:
+  - Qwen/Qwen2.5-7B
+  - Qwen/Qwen2.5-3B
+tags:
+  - quantization
+  - vector-quantization
+  - lattice-quantization
+  - lookup-table
+  - spherelut
+  - kerdock
+  - qwen2.5
+  - qat
+  - cuda
+  - avx512
+language:
+  - en
+library_name: spherelut
+---
+
+# SphereLUT-Qwen2.5 (Stage 5.2 QAT `.slm` v1 Checkpoints)
+
+Pre-quantized, SHA-256-verified `.slm` v1 checkpoints for **[SphereLUT & Dual-Bent K(4)](https://github.com/inSeas0n/SphereLUT)** — a dequantization-free lattice-native LLM runtime targeting NVIDIA `sm_89` CUDA and Zen 5 AVX-512 (with portable C++20 scalar fallback).
+
+- **Code, Runtime & Lean 4.36.0 Proofs:** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
+- **Interactive Benchmarks & Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
+- **Derived Base Models:** `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Apache-2.0; strictly base checkpoints, never `-Instruct`)
+- **Author:** Jordan D. Endres ([ORCID 0009-0007-1081-324X](https://orcid.org/0009-0007-1081-324X))
+
+## Included Checkpoints (`16.54 GiB` Total)
+
+All 5 `.slm` binaries include full-file embedded SHA-256 verification headers, `OptLR32 1.0b` MIPS `lm_head` indices, and `kvhist20` codebook-histogram KV metadata. Each checkpoint was trained via LDLQ-Anchored Direct E2E Group STE QAT over 4.19M zero-leakage tokens (`0` 32-token holdout overlaps vs WikiText-2 test, C4 val, and `S=4096`) and verified `128/128 = 100.0%` exact greedy token identity vs live FP32 PyTorch (`cosine = 1.00000000` on CUDA `sm_89`).
+
+| File | Base Model | Codebook | Body `bpd` | Size | WT2 Half (`c=2048`) | ZS Avg | GPU `sm_89` (`S=0` / `4K`) | CPU 8T (`S=0` / `4K`) | File SHA-256 (first 16) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| `qwen25_7b_k4_3st_1.56b_qat.slm` | Qwen2.5-7B | `3x K(4)` [0-mul] | 1.5625 | 3.29 GiB | 11.0937 | 60.91% | **304.87** / 232.61 tok/s | **39.72** / 29.50 tok/s | `6d75f7265103c49c` |
+| `qwen25_7b_k4_4st_2.06b_qat.slm` | Qwen2.5-7B | `4x K(4)` [0-mul] | 2.0625 | 3.67 GiB | **8.2628** | **71.79%** | **249.24** / 201.16 tok/s | **31.35** / 24.83 tok/s | `c4c6bc031ed3b103` |
+| `qwen25_7b_ms8d_2.06b_qat.slm` | Qwen2.5-7B | `8D-MS-128` | 2.0625 | 3.67 GiB | **8.1449** | **71.71%** | **238.77** / 193.32 tok/s | **32.25** / 25.35 tok/s | `14d96c08151fa8a8` |
+| `qwen25_7b_k4_5st_2.56b_qat.slm` | Qwen2.5-7B | `5x K(4)` [0-mul] | 2.5625 | 4.05 GiB | **7.2325** | **74.54%** | **215.21** / 178.02 tok/s | **25.94** / 21.34 tok/s | `6b73d12807b210ec` |
+| `qwen25_3b_ms8d_2.06b_qat.slm` | Qwen2.5-3B | `8D-MS-128` | 2.0625 | 1.87 GiB | **10.6559** | **63.43%** | **374.49** / 260.55 tok/s | **72.59** / 50.31 tok/s | `70c315789ee0973e` |
+
+*Benchmarked quiescently on RTX 4070 Ti SUPER (`504 GB/s`) and Ryzen 7 9800X3D (8T AVX-512 `VPERMI2W`) using `--kv-mode fp16 --head-mode mips10`.*
+
+## Quickstart
+
+```bash
+# 1. Clone and build standalone C++20 runtime (zero Python runtime dependency)
+git clone https://github.com/inSeas0n/SphereLUT.git
+cd SphereLUT
+# Linux / macOS:
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_NATIVE=ON
+cmake --build build -j 4
+# Windows (MSVC 2022):
+# pwsh -NoLogo -NoProfile -NonInteractive -File runtime/build_runtime.ps1
+
+# 2. Download a checkpoint from this repository (e.g. 7B 4x K(4) 2.0625 bpd)
+hf download inSeas0n/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm --local-dir ./models
+
+# 3. Verify SHA-256 and run zero-Python inference directly by token IDs
+./build/spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
+  --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
+  --prompt-ids 151644,8948,198,2610 --n-predict 128
+
+# Or run text prompts with the thin tokenizer wrapper:
+python3 scripts/run_prompt.py --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
+  --tokenizer Qwen/Qwen2.5-7B --backend cuda \
+  --prompt "The Nordstrom-Robinson code K(4) is"
+```
+
+## Checksums (`SHA256SUMS.txt`)
+
+Verify downloads against `SHA256SUMS.txt` (in addition to the built-in `--verify-sha256` runtime header check).
+
+## License & Attribution
+
+These quantized checkpoints are derived from `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Qwen Team, Apache-2.0) and are redistributed under **Apache-2.0**. Please also cite the SphereLUT repository and the original Qwen2.5 technical report (`arXiv:2412.15115`).

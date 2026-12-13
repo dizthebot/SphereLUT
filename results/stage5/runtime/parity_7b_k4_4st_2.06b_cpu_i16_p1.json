@@ -1,0 +1,97 @@
+{
+  "model_id": "Qwen/Qwen2.5-7B",
+  "run_id": "s5_k4_4st_2.06b_cayley_e2e",
+  "codebook_name": "K4",
+  "backend": "cpu_avx512",
+  "kernel_info": "Zen5_AVX512_vpermi2w_i16_K4_8xFWHT16_T4",
+  "lut_mode": "i16",
+  "bare_zero_python_env": true,
+  "sha256_verified": true,
+  "layer0_vs_saved_fp16": {
+    "q": {
+      "max_abs_vs_saved_fp16": 0.12257,
+      "cosine_vs_saved_fp16": 0.9999984,
+      "max_abs_vs_pt_fp32": 7.319e-05,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "k": {
+      "max_abs_vs_saved_fp16": 0.443115,
+      "cosine_vs_saved_fp16": 0.9999982,
+      "max_abs_vs_pt_fp32": 6.056e-05,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "v": {
+      "max_abs_vs_saved_fp16": 0.003474,
+      "cosine_vs_saved_fp16": 0.9999928,
+      "max_abs_vs_pt_fp32": 1.761e-05,
+      "cosine_vs_pt_fp32": 0.9999999993
+    },
+    "o": {
+      "max_abs_vs_saved_fp16": 0.001553,
+      "cosine_vs_saved_fp16": 0.9999976,
+      "max_abs_vs_pt_fp32": 1.564e-05,
+      "cosine_vs_pt_fp32": 0.9999999995
+    },
+    "gate": {
+      "max_abs_vs_saved_fp16": 0.013574,
+      "cosine_vs_saved_fp16": 0.9999985,
+      "max_abs_vs_pt_fp32": 6.422e-05,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "up": {
+      "max_abs_vs_saved_fp16": 0.00709,
+      "cosine_vs_saved_fp16": 0.9999975,
+      "max_abs_vs_pt_fp32": 3.818e-05,
+      "cosine_vs_pt_fp32": 0.9999999994
+    },
+    "down": {
+      "max_abs_vs_saved_fp16": 0.002647,
+      "cosine_vs_saved_fp16": 0.9999975,
+      "max_abs_vs_pt_fp32": 1.973e-05,
+      "cosine_vs_pt_fp32": 0.9999999997
+    }
+  },
+  "full32_vs_saved_hf_fp16": {
+    "cosine": 0.9999454,
+    "top1_match": true
+  },
+  "full_vs_pytorch_fp32": {
+    "prompt_len": 16,
+    "max_abs_diff": 0.0018444,
+    "mean_abs_diff": 0.0003531,
+    "cosine": 0.99999999,
+    "vs_fp32_kv_max_abs_diff": 0.0066031,
+    "vs_fp32_kv_cosine": 0.99999991,
+    "greedy_match_count": 4,
+    "greedy_total": 4,
+    "greedy_exact_pct": 100.0,
+    "first_mismatch_idx": -1
+  },
+  "cli_gen_tok_s": 18.3171,
+  "peak_vram_gib": 0.0,
+  "extra_modes": {
+    "fp16+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_4": "4/4",
+      "gen_tok_s": 14.3542,
+      "peak_vram_gib": 0.0
+    },
+    "kvhist20+fp16": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_4": "4/4",
+      "gen_tok_s": 18.6002,
+      "peak_vram_gib": 0.0
+    },
+    "kvhist20+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_4": "4/4",
+      "gen_tok_s": 26.7418,
+      "peak_vram_gib": 0.0
+    }
+  },
+  "tamper_test": null,
+  "wall_s": 256.76
+}

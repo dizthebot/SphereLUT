@@ -1,0 +1,9 @@
+name = "lattice_llm_proofs"
+version = "0.1.0"
+defaultTargets = ["DualBentK4Proof", "RmsRescalingProof"]
+
+[[lean_lib]]
+name = "DualBentK4Proof"
+
+[[lean_lib]]
+name = "RmsRescalingProof"

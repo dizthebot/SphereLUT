@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use SphereLUT, its Dual-Bent K(4) algebra, standalone C++20 CUDA/AVX-512 runtime, QAT pipeline, Lean 4.36.0 proofs, or preprint, please cite this repository."
+title: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs"
+type: software
+version: "1.0.0"
+date-released: "2026-12-13"
+license:
+  - MIT
+  - Apache-2.0
+repository-code: "https://github.com/inSeas0n/SphereLUT"
+url: "https://jordanendres.com/spherelut"
+authors:
+  - family-names: "Endres"
+    given-names: "Jordan D."
+    email: "jdendres93@gmail.com"
+    website: "https://jordanendres.com"
+    orcid: "https://orcid.org/0009-0007-1081-324X"
+keywords:
+  - llm-quantization
+  - lookup-table
+  - vector-quantization
+  - lattice-quantization
+  - kerdock-code
+  - cuda
+  - nvrtc
+  - avx512
+  - qat
+  - lean4
+  - inference-engine

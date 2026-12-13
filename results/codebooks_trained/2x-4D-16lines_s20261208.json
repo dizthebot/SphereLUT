@@ -1,0 +1,20 @@
+{
+  "name": "2x-4D-16lines",
+  "d": 4,
+  "num_stages": 2,
+  "num_lines": [
+    16,
+    16
+  ],
+  "gammas": [
+    1.0,
+    0.4707995165826772
+  ],
+  "bpd_code": 2.5,
+  "shared_lut": true,
+  "unit_norm": true,
+  "train_sqnr_db": 11.4673,
+  "seed": 20261208,
+  "sha256": "5e8554757b26aef3d3dc2db67baa4bca551c2682e5f02496d1bbee533ff8c605",
+  "path": "results\\codebooks_trained\\2x-4D-16lines_s20261208.npz"
+}

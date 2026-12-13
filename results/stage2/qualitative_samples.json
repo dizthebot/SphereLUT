@@ -1,0 +1,190 @@
+{
+  "Qwen__Qwen2.5-1.5B": {
+    "t0_fp16_ref": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "\"Orthogonal Hadamard rotations are used to eliminate activation outliers before low-bit quantization. This is because orthogonal Hadamard rotations are designed to preserve the relative distances between the input data points, which is important for maintaining the integrity of the data during low-bit quantization. By eliminating activation outliers, orthogonal Hadam"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the derivative and the integral. The first part of the theorem, the existence theorem, states that if a function f is continuous on the closed interval [a, b], then there exists a function F whose derivative is f on the open interval (a, b). The second part of the theorem, the evaluation theorem,"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "the L3 cache is a separate memory module that is not directly connected to the CPU. This means that the L3 cache must be accessed through the CPU's bus, which can result in slower data transfer rates compared to the main memory. Additionally, the L3 cache is typically smaller than the main memory, which can"
+      }
+    ],
+    "s3_3ab_ms8d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "\"Orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization\""
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the rate of change of a function and the function itself. The theorem states that the rate of change of a function is equal to the function itself. This is a direct relationship, and it is not dependent on the function being a function of a variable. The theorem is a fundamental part of calculus, and it is used"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "it is not a direct connection to the CPU. It is a separate memory bus that is used to transfer data between the CPU and the memory. The L3 cache bandwidth is used to transfer data between the CPU and the memory, and it is not directly connected to the CPU. The L3 cache bandwidth is used to"
+      }
+    ],
+    "s3_3ab_gvq4d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "\"The orthogonal Hadamard rotations are a set of rotations that are orthogonal to each other, and they are used to eliminate activation outliers before low-bit quantization.\" I'm sorry if this is a bit long, but I think it's important to understand why orthogonal Hadamard rotations are used in low-bit quantization"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the derivative of a function and the integral of a function. This theorem is used to derive the derivative of a function, and the integral of a function. The theorem is also used to derive the derivative of a function, and the integral of a function. The theorem is also used to derive the derivative of a function,"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "of the cache's ability to cache data in memory. The cache's bandwidth is the maximum amount of data that can be cached in memory. The cache's bandwidth is the maximum amount of data that can be cached in memory. The cache's bandwidth is the maximum amount of data that can be cached in memory. The cache"
+      }
+    ],
+    "s3_3ab_k4_1.5b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "The answer is that the rotation is a rotation of the rotation of the bit. The rotation is a rotation of the bit. The rotation is a rotation of the bit. The rotation is a rotation of the bit. The rotation is a rotation of the bit. The rotation is a rotation of the bit. The rotation is"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the number of terms in a formula and the number of terms in a formula. The number of terms in a formula is equal to the number of terms in a formula. The number of terms in a formula is equal to the number of terms in a formula. The number of terms in a formula is equal to the number"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "it is not a cache cache, but rather a cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache cache"
+      }
+    ],
+    "s3_3d_k4_1.5b_ste_qat": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "1) The Hadamard rotation is a rotation of the diagonal axis, which is a rotation of the diagonal axis, which is a rotation of the diagonal axis, which is a rotation of the diagonal axis, which is a rotation of the diagonal axis, which is a rotation of the diagonal axis, which is a"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the number of elements and the number of colors. The number of colors is determined by the number of elements in the first color. The number of colors is determined by the number of elements in the first color. The number of elements is determined by the number of elements in the first color. The number of elements is determined"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "it is not a memory cache. CPU L3 cache is a type of memory cache that is used in computer architecture. It is used in the computer architecture to store the memory of a computer processor. CPU L3 cache is used in the computer architecture to store the memory of a computer processor. CPU L3 cache is"
+      }
+    ]
+  },
+  "HuggingFaceTB__SmolLM2-1.7B": {
+    "t0_fp16_ref": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "# + [markdown] deletable=false nbgrader={\"cell_type\": \"markdown\", \"checksum\": \"10400100010000000000000000000000\", \"grade\":"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "differentiation and integration.\n\nThe fundamental theorem of calculus is a theorem that links the concept of differentiating a function with the concept of integrating a function.\n\nThe fundamental theorem of calculus is divided into two parts.\n\nThe first part of the fundamental theorem of calculus states that the integral of a function f(x"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "the CPU is not directly connected to the memory. The CPU has to communicate with the memory through the memory controller. The memory controller is a part of the CPU.\n\nThe memory controller is a part of the CPU that is responsible for communicating with the memory. The memory controller is responsible for transferring data between the CPU"
+      }
+    ],
+    "s3_3ab_ms8d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "\u2022 The first two of the four proposed methods are based on the assumption that the two most common types of activation outliers are caused by the same type of error.\n\n\u2022 The third method is based on the assumption that the two types of activation outliers are caused by different types of error.\n\n\u2022 The"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the area of a region of the graph and the value of the function at that point.\n\nTheorema:\n\nThe area of the region of the graph is equal to the value of the function at that point.\n\nTheorema:\n\nThe area of the region of the graph is equal"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "the CPU cache is much faster than the DDR5 memory.\n\nThe CPU cache is a small, fast, and high-speed memory that is used to store data that the CPU needs to access. The CPU cache is usually located on the CPU itself, and it is used to store data that the CPU needs"
+      }
+    ],
+    "s3_3ab_gvq4d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": ""
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the two concepts of calculus: the infinitesimal formulation of the infinitesimal calculus and the infinitesimal formulation of the infinitesimal calculus."
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "the L3 cache is a much smaller memory space."
+      }
+    ],
+    "s3_3ab_k4_1.5b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "I have a friend who is a very good friend of mine. He is a very good friend of mine. He is a very good friend of mine. He is a very good friend of mine. He is a very good friend of mine. He is a very good"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the two."
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "of the difference in the CPU's memory bandwidth.\n\n\n\n\nThe CPU L3 cache bandwidth is the bandwidth of the CPU's memory that is used for storing data. The CPU L3 cache bandwidth is the bandwidth of the CPU's memory that is used for storing data. The CPU L3 cache bandwidth is"
+      }
+    ]
+  },
+  "Qwen__Qwen2.5-3B": {
+    "t0_fp16_ref": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "Orthogonal Hadamard rotations are a type of transformation that can be applied to a set of data points. These rotations are designed to preserve the distances between the data points, which means that the relative positions of the data points are maintained after the rotation. This property is important because it ensures that the data points are not"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "differentiation and integration. It states that if a function f is continuous on the closed interval [a, b] and differentiable on the open interval (a, b), then the definite integral of the derivative of f from a to b is equal to the difference in the values of f at b and a. In other"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "it is a shared resource. This means that the bandwidth available to the CPU for L3 cache operations is shared with other components, such as the GPU and other cores. As a result, the L3 cache bandwidth may not be as high as the main DDR5 memory bandwidth, especially when multiple cores are accessing the cache"
+      }
+    ],
+    "s3_3ab_ms8d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "Orthogonal Hadamard rotations are a type of transformation that can be used to eliminate activation outliers before low-bit quantization. This is because the Hadamard rotation is a type of rotation that is orthogonal to the activation function, and it is often used to rotate the activation function in a way that makes it easier to"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the derivative of a function and the derivative of its integral. The fundamental theorem of calculus is a direct consequence of the fundamental theorem of calculus. The fundamental theorem of calculus is a direct consequence of the fundamental theorem of calculus. The fundamental theorem of calculus is a direct consequence of the fundamental theorem of calculus. The fundamental theorem of"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "of the L3 cache is a nonvolatile memory. L3 cache is a volatile memory, and it is not a part of the CPU. L3 cache is a part of the CPU, and it is a nonvolatile memory. L3 cache is a volatile memory, and it is not a part of the CPU"
+      }
+    ],
+    "s3_3ab_gvq4d_2.0b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "Orthogonal Hadamard rotations are a type of quantum-mechanical operation that can be used to create a quantum state that is orthogonal to a given set of quantum states. This is useful in quantum computing, where the goal is to create a quantum state that is orthogonal to a given set of quantum states. Orthogonal"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the derivative of a function and the integral of a function. The fundamental theorem of calculus is also known as the fundamental theorem of calculus. The fundamental theorem of calculus is also known as the fundamental theorem of calculus. The fundamental theorem of calculus is also known as the fundamental theorem of calculus. The fundamental theorem of calculus is also"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "L3 cache is a cache that is not accessible to the CPU. L3 cache is a cache that is not accessible to the CPU. L3 cache is a cache that is not accessible to the CPU. L3 cache is a cache that is not accessible to the CPU. L3 cache is a cache that is"
+      }
+    ],
+    "s3_3ab_k4_1.5b_ldlq_e2e": [
+      {
+        "prompt": "Explain in one concise paragraph why orthogonal Hadamard rotations eliminate activation outliers before low-bit quantization:",
+        "completion": "A. The first step is to use the standard (or standard) method to calculate the standard deviation of the mean of the data. The standard deviation is the standard deviation of the mean of the data. The standard deviation is the standard deviation of the mean of the data. The standard deviation is the standard deviation of"
+      },
+      {
+        "prompt": "The fundamental theorem of calculus establishes a direct relationship between",
+        "completion": "the derivative and the integral. The derivative is the derivative of the integral, and the integral is the integral of the derivative. The derivative is the integral of the derivative, and the integral is the integral of the derivative. The derivative is the integral of the derivative, and the integral is the integral of the derivative. The"
+      },
+      {
+        "prompt": "In computer architecture, CPU L3 cache bandwidth differs from main DDR5 memory bandwidth because",
+        "completion": "the CPU L3 cache is a 3rd-party product. The CPU L3 cache is a 3rd-party product, and the CPU L3 cache is a 3rd-party product. The CPU L3 cache is a 3rd-party product, and the CPU L3 cache is a 3rd"
+      }
+    ]
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "run_id": "s5_k4_3st_1.56b_ptq_init",
+  "model_id": "Qwen/Qwen2.5-7B",
+  "model_rev": "d149729398750b98c0af14eb82c78cfe92750796",
+  "desc": "Stage 5.1-equivalent Group-FP8 Block-LDLQ + Hessian Cayley R2 PTQ init for 3x K(4) (1.5625 bpd)",
+  "bpd_code": 1.5,
+  "bpd_scale": 0.0625,
+  "bpd_eff": 1.5625,
+  "wt2": {
+    "ppl": 26.773410112076135,
+    "ppl_second_half": 23.59266800723055,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "c4": {
+    "ppl": 32.08745044429493,
+    "ppl_second_half": 29.21729570234333,
+    "n_blocks": 256,
+    "n_tokens": 524032,
+    "n_tokens_second_half": 262144
+  },
+  "s4096": {
+    "ppl": 22.921458681554267,
+    "ppl_second_half": 21.680885247164404,
+    "n_blocks": 32,
+    "n_tokens": 131040,
+    "n_tokens_second_half": 65536
+  },
+  "zero_shot": {
+    "lambada": {
+      "task": "lambada",
+      "n_items": 1000,
+      "n_correct": 347,
+      "accuracy": 0.347,
+      "ci95_low": 0.31813,
+      "ci95_high": 0.37704,
+      "mcnemar_p_vs_fp16": 0.0,
+      "extra": {
+        "target_ppl": 16.1316
+      }
+    },
+    "piqa": {
+      "task": "piqa",
+      "n_items": 1838,
+      "n_correct": 1264,
+      "accuracy": 0.6877,
+      "ci95_low": 0.66614,
+      "ci95_high": 0.70848,
+      "mcnemar_p_vs_fp16": 0.0,
+      "extra": null
+    },
+    "arc_easy": {
+      "task": "arc_easy",
+      "n_items": 2376,
+      "n_correct": 1251,
+      "accuracy": 0.52652,
+      "ci95_low": 0.50641,
+      "ci95_high": 0.54653,
+      "mcnemar_p_vs_fp16": 0.0,
+      "extra": null
+    },
+    "hellaswag": {
+      "task": "hellaswag",
+      "n_items": 1000,
+      "n_correct": 377,
+      "accuracy": 0.377,
+      "ci95_low": 0.34749,
+      "ci95_high": 0.40745,
+      "mcnemar_p_vs_fp16": 0.0,
+      "extra": null
+    }
+  },
+  "zs_avg_pct": 48.46,
+  "packed_body_gib": 1.1872,
+  "packed_total_gib": 3.2175,
+  "cayley_r2_hessian": {
+    "enabled": true,
+    "layers_accepted": 28,
+    "layers_total": 28,
+    "mean_vo_mse_drop_pct": 0.303
+  },
+  "parity_dense_vs_packed": {
+    "q_proj": 0.0,
+    "k_proj": 0.0,
+    "v_proj": 0.0,
+    "o_proj": 0.0,
+    "gate_proj": 0.0,
+    "up_proj": 0.0,
+    "down_proj": 0.0,
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0
+  },
+  "wall_s": 1186.35
+}

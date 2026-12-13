@@ -1,0 +1,42 @@
+{
+  "seed": 20261208,
+  "seq_len": 512,
+  "c4_skip_docs": 1200,
+  "sources": {
+    "c4_train_docs": 4147,
+    "c4_train_tokens": 2201930,
+    "fineweb_edu_train_docs": 2016,
+    "fineweb_edu_train_tokens": 2205977
+  },
+  "candidate_seqs": 8621,
+  "dropped_overlap_seqs": 1,
+  "train_seqs": 8192,
+  "val_seqs": 64,
+  "train_tokens_count": 4194304,
+  "val_tokens_count": 32768,
+  "train_tokens_sha256": "760a2e44ecf38e85f1375c10ffade4d8f0daf0be7051b1a5038c22e4d6dc730a",
+  "val_tokens_sha256": "c6c1e919983d372235d104041ba41b1d3c4871c04722683bd26a45ec0901f941",
+  "overlap_32tok_verified": {
+    "ngram": 32,
+    "cal_windows": 4227041,
+    "splits": {
+      "wt2_test": {
+        "eval_windows": 298977,
+        "hash_candidates": 0,
+        "exact_overlaps": 0
+      },
+      "c4_val": {
+        "eval_windows": 524257,
+        "hash_candidates": 0,
+        "exact_overlaps": 0
+      },
+      "s4096": {
+        "eval_windows": 131041,
+        "hash_candidates": 0,
+        "exact_overlaps": 0
+      }
+    },
+    "total_exact_overlaps": 0
+  },
+  "build_wall_s": 15.12
+}

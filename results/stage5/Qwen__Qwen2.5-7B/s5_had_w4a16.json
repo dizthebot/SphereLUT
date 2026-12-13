@@ -1,0 +1,144 @@
+{
+  "schema_version": "lattice_llm_stage5_v1",
+  "run_id": "s5_had_w4a16",
+  "description": "Had W4A16 (4.0625 bpd) group128 FP8 reference",
+  "timestamp_utc": "2026-12-12T05:27:24.959760+00:00",
+  "env": {
+    "git_sha": "19b3e4d",
+    "model_id": "Qwen/Qwen2.5-7B",
+    "model_revision": "d149729398750b98c0af14eb82c78cfe92750796",
+    "seed": 20261208,
+    "gpu": "NVIDIA GeForce RTX 4070 Ti SUPER",
+    "fast_scout": false,
+    "split_audit": {
+      "manifest_slug_used": "Qwen__Qwen2.5-3B",
+      "model_slug": "Qwen__Qwen2.5-7B",
+      "manifest_readonly": true,
+      "sha256_verified": true,
+      "tokenizer_roundtrip_verified": true,
+      "overlap_32tok": {
+        "ngram": 32,
+        "cal_windows": 262113,
+        "splits": {
+          "wt2_test": {
+            "eval_windows": 298977,
+            "hash_candidates": 0,
+            "exact_overlaps": 0
+          },
+          "c4_val": {
+            "eval_windows": 524257,
+            "hash_candidates": 0,
+            "exact_overlaps": 0
+          },
+          "s4096": {
+            "eval_windows": 131041,
+            "hash_candidates": 0,
+            "exact_overlaps": 0
+          }
+        },
+        "total_exact_overlaps": 0
+      },
+      "hashes": {
+        "cal_tokens_sha256": "539be9b10fdea7182b49583cc2f1d2d033ce430fd8e8830fb0959733a10fdc33",
+        "probe_tokens_sha256": "13ef83b165119e7d67fd735e013f410520e0e8d6a6c4eec6b8d700c509619a92",
+        "wt2_tokens_sha256": "9a590bbe468c4971af409387aaac3a7e917bcf6503ef5a8588b501128c84483b",
+        "c4_val_tokens_sha256": "728d15129e4b47e7ade0bcfc1f4245c25dc91a92e792b4b3ab31f4f39159ec8d",
+        "s4096_tokens_sha256": "9723a95d2f65e5fc8e1eebf72d837688005e594b2b8b0a0b291427cdaa4bcfcc"
+      }
+    }
+  },
+  "bitrate": {
+    "bpd_code": 4.0,
+    "bpd_scale": 0.0625,
+    "bpd_outlier_val": 0.0,
+    "bpd_outlier_idx": 0.0,
+    "bpd_eff": 4.0625,
+    "bpd_meta": 0.0625,
+    "body_params": 6525288448,
+    "body_mib": 3160.117,
+    "lm_head_mib": 1039.5,
+    "kv_4k_mib": 224.0,
+    "total_active_mib": 4423.617,
+    "fits_9800x3d_l3_96mib": false,
+    "meta_budget_ok": true,
+    "notes": "PASS: bpd_meta <= 0.16"
+  },
+  "metrics": {
+    "wikitext2_ppl": 7.5609,
+    "wikitext2_ppl_c2048_half": 6.7551,
+    "c4_val_ppl": 12.3951,
+    "s4096_ppl": null,
+    "zs_avg_pct": 73.99,
+    "zero_shot": {
+      "lambada": {
+        "task": "lambada",
+        "n_items": 1000,
+        "n_correct": 681,
+        "accuracy": 0.681,
+        "ci95_low": 0.65147,
+        "ci95_high": 0.70915,
+        "mcnemar_p_vs_fp16": 0.519491,
+        "extra": {
+          "target_ppl": 3.1734
+        }
+      },
+      "piqa": {
+        "task": "piqa",
+        "n_items": 1838,
+        "n_correct": 1458,
+        "accuracy": 0.79325,
+        "ci95_low": 0.77414,
+        "ci95_high": 0.81115,
+        "mcnemar_p_vs_fp16": 0.137368,
+        "extra": null
+      },
+      "arc_easy": {
+        "task": "arc_easy",
+        "n_items": 2376,
+        "n_correct": 1773,
+        "accuracy": 0.74621,
+        "ci95_low": 0.72833,
+        "ci95_high": 0.7633,
+        "mcnemar_p_vs_fp16": 2e-06,
+        "extra": null
+      },
+      "hellaswag": {
+        "task": "hellaswag",
+        "n_items": 1000,
+        "n_correct": 739,
+        "accuracy": 0.739,
+        "ci95_low": 0.7109,
+        "ci95_high": 0.76527,
+        "mcnemar_p_vs_fp16": 1.4e-05,
+        "extra": null
+      }
+    },
+    "wall_s": 767.27
+  },
+  "extra": {
+    "quant_meta": {
+      "kind": "scalar",
+      "codebook_name": "scalar",
+      "use_ldlq": false,
+      "cayley_r2_hessian": {
+        "enabled": false
+      },
+      "n_cal_seqs": 32,
+      "seq_slice": 2048,
+      "body_params": 6525288448,
+      "bpd_eff_body": 4.0625,
+      "packed_body_gib": null,
+      "embed_lm_bf16_gib": 2.0303,
+      "packed_total_gib": null,
+      "peak_vram_gib": 1.2,
+      "resident_vram_gib": 0.001,
+      "wall_s": 24.02
+    },
+    "cayley": {
+      "enabled": false
+    },
+    "e2e": null,
+    "packed_dense_parity": null,
+    "checkpoint_dir": null
+  }
+}

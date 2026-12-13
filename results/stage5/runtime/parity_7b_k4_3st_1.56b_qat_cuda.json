@@ -1,0 +1,102 @@
+{
+  "model_id": "Qwen/Qwen2.5-7B",
+  "run_id": "s5_k4_3st_1.56b_qat",
+  "codebook_name": "K4-3st",
+  "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+  "kernel_info": "sm89_NVRTC13_ExactFP32LUT_K4_8xFWHT16_CUDAGraph",
+  "lut_mode": "auto",
+  "bare_zero_python_env": true,
+  "sha256_verified": true,
+  "layer0_vs_saved_fp16": {
+    "q": {
+      "max_abs_vs_saved_fp16": 0.108406,
+      "cosine_vs_saved_fp16": 0.9999982,
+      "max_abs_vs_pt_fp32": 9.5e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "k": {
+      "max_abs_vs_saved_fp16": 0.473846,
+      "cosine_vs_saved_fp16": 0.9999981,
+      "max_abs_vs_pt_fp32": 7.63e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "v": {
+      "max_abs_vs_saved_fp16": 0.002125,
+      "cosine_vs_saved_fp16": 0.9999933,
+      "max_abs_vs_pt_fp32": 1.8e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "o": {
+      "max_abs_vs_saved_fp16": 0.001409,
+      "cosine_vs_saved_fp16": 0.9999979,
+      "max_abs_vs_pt_fp32": 1.6e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "gate": {
+      "max_abs_vs_saved_fp16": 0.009979,
+      "cosine_vs_saved_fp16": 0.9999979,
+      "max_abs_vs_pt_fp32": 9.5e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "up": {
+      "max_abs_vs_saved_fp16": 0.00823,
+      "cosine_vs_saved_fp16": 0.9999978,
+      "max_abs_vs_pt_fp32": 4.8e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "down": {
+      "max_abs_vs_saved_fp16": 0.004507,
+      "cosine_vs_saved_fp16": 0.9999975,
+      "max_abs_vs_pt_fp32": 4.2e-07,
+      "cosine_vs_pt_fp32": 1.0
+    }
+  },
+  "full32_vs_saved_hf_fp16": {
+    "cosine": 0.999903,
+    "top1_match": true
+  },
+  "full_vs_pytorch_fp32": {
+    "prompt_len": 16,
+    "max_abs_diff": 0.0009384,
+    "mean_abs_diff": 0.0001698,
+    "cosine": 1.0,
+    "vs_fp32_kv_max_abs_diff": 0.0087357,
+    "vs_fp32_kv_cosine": 0.99999974,
+    "greedy_match_count": 128,
+    "greedy_total": 128,
+    "greedy_exact_pct": 100.0,
+    "first_mismatch_idx": -1
+  },
+  "cli_gen_tok_s": 205.6369,
+  "peak_vram_gib": 2.4238,
+  "extra_modes": {
+    "fp16+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "16/16",
+      "gen_tok_s": 291.3261,
+      "peak_vram_gib": 2.4941
+    },
+    "kvhist20+fp16": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "11/16",
+      "gen_tok_s": 148.2801,
+      "peak_vram_gib": 2.4102
+    },
+    "kvhist20+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "11/16",
+      "gen_tok_s": 188.4455,
+      "peak_vram_gib": 2.4805
+    }
+  },
+  "tamper_test": {
+    "passed": true,
+    "returncode": 1,
+    "flip_offset": 1048576,
+    "stderr_snippet": "ERROR: SLM SHA-256 checksum verification FAILED! expected=dbd65d8a9c6c0d606c52c056f2b28374cdccda0053e08a50f01914aa1f2eda93 got=0f4d269d6da89fcc07a51e07a2d4f90bd949c8dc834f8d4d419cf3f9d93446eb"
+  },
+  "wall_s": 291.67
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Dual-8D-128-8",
+  "d": 8,
+  "num_stages": 2,
+  "num_lines": [
+    128,
+    8
+  ],
+  "gammas": [
+    1.0,
+    0.4227988831941835
+  ],
+  "bpd_code": 1.5,
+  "shared_lut": false,
+  "unit_norm": true,
+  "train_sqnr_db": 6.4049,
+  "seed": 20261208,
+  "sha256": "e649fdb6307b95e1ac27423eee2625ae317200219baf62ec9442297886a2ec9b",
+  "path": "results/codebooks_trained/Dual-8D-128-8_s20261208.npz"
+}

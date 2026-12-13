@@ -1,0 +1,33 @@
+{
+  "model_path": "cache\\stage5_slm\\qwen25_3b_ms8d_2.81b.slm",
+  "file_gib": 2.1909,
+  "sha256": "0f93f0ae62fe784f6bd2e2ca33fbb1b04a9375e7a24a2958e9f94d8d19c6e91f",
+  "sha256_verified": true,
+  "backend": "cpu_avx512",
+  "kernel_info": "Zen5_AVX512_vpermi2w_i16_MS8D_T8",
+  "kv_mode": "fp16",
+  "head_mode": "mips10",
+  "lut_mode": "i16",
+  "d_block": 8,
+  "m_stages": 3,
+  "bpd_eff": 2.8125,
+  "num_layers": 36,
+  "hidden_size": 2048,
+  "open_sha_ms": 5725.5549,
+  "load_ms": 217.1653,
+  "repack_ms": 180.9250,
+  "active_mem_gib": 1.6015,
+  "peak_vram_gib": 0.0000,
+  "kv_mem_mib": 582.7500,
+  "pp_tokens": 512,
+  "tg_tokens": 128,
+  "repeats": 5,
+  "pp": {"tokens": 512, "median_tok_s": 148.8173, "mean_tok_s": 147.7764, "std_tok_s": 1.5682, "median_ms": 3440.4606},
+  "tg_s0": {"tokens": 128, "median_tok_s": 51.3187, "mean_tok_s": 50.9243, "std_tok_s": 0.6619, "median_ms": 2494.2162},
+  "tg_by_context": {
+    "128": {"context": 128, "tokens": 128, "median_tok_s": 49.6104, "mean_tok_s": 49.7546, "std_tok_s": 0.7152, "median_ms": 2580.1040},
+    "1024": {"context": 1024, "tokens": 128, "median_tok_s": 48.0881, "mean_tok_s": 48.0051, "std_tok_s": 0.1893, "median_ms": 2661.7837},
+    "4096": {"context": 4096, "tokens": 128, "median_tok_s": 39.9436, "mean_tok_s": 39.9249, "std_tok_s": 0.0665, "median_ms": 3204.5183},
+    "16384": {"context": 16384, "tokens": 128, "median_tok_s": 25.9229, "mean_tok_s": 25.9193, "std_tok_s": 0.0481, "median_ms": 4937.7190}
+  }
+}

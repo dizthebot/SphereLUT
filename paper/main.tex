@@ -1,0 +1,303 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\emergencystretch=1.5em
+
+\renewcommand{\topfraction}{0.90}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!50!black,
+  urlcolor=blue!65!black,
+  pdftitle={SphereLUT and Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Inference},
+  pdfauthor={Jordan D. Endres}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{remark}{Remark}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  rulecolor=\color{black!20}
+}
+
+\title{\textbf{SphereLUT and Dual-Bent $K(4)$:}\\[0.25em]
+\large Dequantization-Free Lattice-Native LLM Inference, Sparse-Logit Group STE QAT,\\
+\large and Lean~4 Formal Verification}
+
+\author{
+  Jordan D. Endres\\
+  \small Independent Researcher \quad$\cdot$\quad ORCID: \href{https://orcid.org/0009-0007-1081-324X}{0009-0007-1081-324X}\\
+  \small \texttt{jdendres93@gmail.com} \quad$\cdot$\quad \href{https://jordanendres.com/spherelut}{https://jordanendres.com/spherelut}
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Low-bit post-training quantization (PTQ) for large language models typically unpacks compressed weights back into floating-point registers prior to matrix multiplication, paying dequantization ALU overhead while sacrificing vector-quantization (VQ) shaping gain. Conversely, naive symmetric weight-and-activation (W+A) lattice quantization fails catastrophically on modern Transformers: in our falsification audit across \texttt{Qwen2.5-1.5B}, \texttt{Qwen2.5-3B}, and \texttt{SmolLM2-1.7B} (91 configurations), pure sub-2-bit W+A and naive PTQ suffered an explicit \textbf{Stage~2 Kill} (\texttt{GO=0}, \texttt{PIVOT=9}, \texttt{KILL=82}).
+
+We present \textbf{SphereLUT} and \textbf{Dual-Bent $K(4)$}, an end-to-end dequantization-free lattice-native LLM architecture, quantization-aware training (QAT) pipeline, formal verification suite, and standalone zero-Python C++20 runtime (\texttt{github.com/inSeas0n/SphereLUT}) that turns that Stage~2 falsification into simultaneous speed and quality Pareto dominance over \texttt{llama.cpp} on both consumer GPU and CPU hardware. Our approach combines: (i) multi-stage antipodal spherical codebooks (\texttt{8D-MultiShell-128} and zero-multiply algebraic Kerdock $K(4) = N_{16}$ with exact $8\times\mathrm{FWHT}_{16}$ LUT construction and a 56-byte Dual-Bent inner-product algebra); (ii) Paley-I Kronecker--Hadamard and Hessian-optimized Cayley rotations folded into weights, initialized via Group-FP8 Block-LDLQ and refined by LDLQ-Anchored Direct E2E Group STE QAT over 4.19M zero-leakage tokens; (iii) full-stack \texttt{OptLR32 1.0b} MIPS \texttt{lm\_head} pruning ($14.6\times$ active head compression, $100\%$ exact top-1 match) and \texttt{kvhist20} codebook-histogram KV attention ($7.51\times$ KV reduction with analytical $\mathrm{RoPE}(k_{\mathrm{bias}}, s)$ separation); and (iv) a standalone C++20 runtime targeting NVIDIA \texttt{sm\_89} CUDA via zero-SDK dynamic NVRTC and Zen~5 AVX-512 (\texttt{VPERMI2W}) with portable scalar fallback and cryptographic SHA-256 \texttt{.slm} model verification.
+
+Eleven core algebraic theorems are kernel-checked in pure \texttt{Init/Std}-only Lean~4.36.0 with zero custom axioms and paired with two failing negative \texttt{.lean} controls. Across 16 real-checkpoint parity runs on \texttt{Qwen2.5-3B} and \texttt{Qwen2.5-7B}, the standalone runtime achieves \textbf{128/128 (100.0\%)} exact greedy token identity versus live FP32 PyTorch ($\cos \ge 0.99999998$, \texttt{1.00000000} on all 7 CUDA runs), 16/16 exact MIPS match, and 100\% 1-byte SHA-256 tamper rejection. On an RTX~4070~Ti~SUPER (\texttt{504~GB/s}), \texttt{Qwen2.5-7B} reaches \textbf{304.87~tok/s} at \texttt{1.5625~bpd} (\texttt{3x~K(4)}, zero weight multiplies), \textbf{249.24~tok/s} at \texttt{2.0625~bpd} (\texttt{4x~K(4)}, WT2 Half \texttt{8.2628}, +45.5\% faster than \texttt{llama.cpp IQ2\_XS}), \textbf{238.77~tok/s} at \texttt{2.0625~bpd} (\texttt{8D-MS-128}, WT2 Half \texttt{8.1449}, 96.6\% DRAM saturation with full BF16 head), and \textbf{215.21~tok/s} at \texttt{2.5625~bpd} (\texttt{5x~K(4)}, WT2 Half \texttt{7.2325}, beating \texttt{Q2\_K} by +31.2\% speed and $-0.0869$~PPL with 19\% fewer body bits). On an 8-core Ryzen~7~9800X3D (AVX-512), 7B decode reaches \textbf{25.94--39.72~tok/s} ($1.57\times$--$2.94\times$ \texttt{llama.cpp}) and 3B reaches \textbf{72.59~tok/s} ($1.59\times$--$2.35\times$). We also report three transparent v1.0.0 trade-offs: LUT-native prefill speed, serial \texttt{kvhist20} long-context GPU decode, and BF16 embedding/head storage in \texttt{.slm}~v1.
+\end{abstract}
+
+\section{Introduction and the Stage~2 Kill to Stage~5 Breakthrough Arc}
+
+Memory bandwidth dominates single-batch autoregressive LLM decoding ($B=1$). Conventional weight-only quantizers such as GGUF \texttt{IQ2\_XXS}/\texttt{Q2\_K}/\texttt{Q4\_K\_M} reduce DRAM traffic, yet still dequantize weights into floating-point registers prior to fused multiply-add (FMA) execution. Lookup-table (LUT) vector quantization avoids per-weight dequantization altogether: given an activation vector $x \in \mathbb{R}^K$ partitioned into $d$-dimensional blocks, we precompute the exact inner products $\langle x_b, c_k \rangle$ against a shared codebook $\{c_k\}_{k=0}^{C-1}$ once per token, reducing the entire matrix--vector product $y = W x$ to table gathers and additions.
+
+\paragraph{Honest Stage~2 Falsification (\texttt{GO=0, PIVOT=9, KILL=82}).}
+A rigorous scientific evaluation must first test when lattice-native quantization \emph{fails}. In Stages~0--2, we systematically falsified symmetric sub-2-bit weight-and-activation (W+A) lattice quantization and naive round-to-nearest (RTN) multi-stage PTQ across \texttt{SmolLM2-1.7B}, \texttt{Qwen2.5-1.5B}, and \texttt{Qwen2.5-3B} under five hard gates (G1 perplexity, G2 zero-shot accuracy, G3 32--36L layer telemetry, G4 LUT parity, G5 metadata $\le 0.16$~bpd). All 91 Stage~1--2 runs failed the Go threshold (\texttt{GO=0}, \texttt{PIVOT=9}, \texttt{KILL=82}):
+\begin{enumerate}
+  \item \textbf{Double-Quantized Multiplicative Noise Excess:} Quantizing both weights and activations at distortions $D_W, D_A > 0$ produces an unbiased inner-product noise-to-signal ratio $(1 + D_W)(1 + D_A) - 1 = D_W + D_A + D_W D_A > D_W + D_A$, driving 1.5--2.0~bpd symmetric W+A perplexity into catastrophic divergence ($> 3\times 10^4$ WT2 PPL).
+  \item \textbf{Variance Drift Trap:} Unbiased estimators ($\gamma = 1$) inflate residual variance exponentially across 28--36 layers ($4.1\times$--$208\times$ norm blowup in 32-layer synthetic telemetry), whereas naive MMSE rescaling ($\gamma = (1+N)^{-1}$) shrinks residual norms toward collapse.
+  \item \textbf{Asymmetric Decode Bottleneck:} By KKT optimality for $M \gg B$ (e.g.\ $M = 18{,}944$ MLP rows vs.\ $B = 1$ token), bit budget must concentrate on activations (kept in FP32/FP16 LUTs) while weights compress aggressively into 1.56--2.81~bpd multi-stage spherical codes.
+\end{enumerate}
+
+\paragraph{Turnaround in Stages~3--5.}
+Pivoting strictly to asymmetric W-compressed / LUT-native activation inference unlocked four synergistic advances: (1) Paley-I Kronecker--Hadamard rotations combined with Hessian-optimized Cayley $R_1, R_2$ transforms; (2) Group-FP8 E4M3FN Block-LDLQ initialization; (3) LDLQ-Anchored Direct E2E Group STE QAT distilled via streamed Top-128+tail sparse teacher KL; and (4) a standalone zero-Python C++20 runtime with fused \texttt{OptLR32 1.0b} MIPS \texttt{lm\_head} and \texttt{kvhist20} KV compression. On \texttt{Qwen2.5-7B} and \texttt{Qwen2.5-3B}, the resulting \texttt{.slm} models simultaneously beat \texttt{llama.cpp} base GGUFs in both decode speed and WikiText-2 perplexity at lower weight bitrates.
+
+\section{Mathematical Foundations and Lean~4.36.0 Formal Proofs}
+
+\subsection{Multi-Stage Spherical Codebooks and Zero-Multiply Kerdock \texorpdfstring{$K(4)$}{K(4)}}
+
+Every linear layer weight matrix $W \in \mathbb{R}^{M \times K}$ is partitioned into groups of $g = 128$ columns (carrying one OCP FP8 \texttt{E4M3FN} scale $s_{r,g}$, costing $8/128 = 0.0625$~bpd metadata) and subdivided into blocks of dimension $d \in \{8, 16\}$. Each block $w \in \mathbb{R}^d$ is represented as an $m$-stage signed residual sum over a shared antipodal unit-sphere codebook $\mathcal{C} = \{c_0, \dots, c_{127}\} \subset S^{d-1}$ with stage gains $\gamma_0, \dots, \gamma_{m-1} > 0$:
+\begin{equation}
+  \widehat{w} = s_{r,g} \sum_{t=0}^{m-1} \gamma_t \, \sigma_t \, c_{k_t}, \qquad \sigma_t \in \{-1, +1\},\quad k_t \in \{0,\dots,127\},
+\end{equation}
+packed into exactly one byte per stage ($\text{code}_t = k_t \mid (\mathbf{1}_{\sigma_t = -1} \ll 7)$). Thus the exact effective body rate is $b_{\mathrm{eff}} = 8m/d + 0.0625$~bpd:
+\begin{itemize}
+  \item \textbf{\texttt{8D-MultiShell-128} ($d=8$):} Trained 128-line spherical codebook giving \texttt{2.0625~bpd} ($m=2$, Gaussian SQNR $9.781$~dB) and \texttt{2.8125~bpd} ($m=3$, \texttt{8D-MultiShell-2.75b}).
+  \item \textbf{Algebraic Kerdock $K(4) = N_{16}$ ($d=16$):} The 128 antipodal lines of the Nordstrom--Robinson code $N_{16}$ decompose into 8 mutually unbiased Sylvester $H_{16}$ Hadamard bases indexed by 8 quadratic bent-function coset masks \texttt{kMask[0..7]} $\in \mathbb{F}_2^{16}$:
+  \begin{equation}
+    c(s, r, j)_x = \tfrac{1}{4}(-1)^{s \oplus q_r(x) \oplus \langle j, x \rangle_{\mathbb{F}_2}}, \qquad r \in \{0,\dots,7\},\; j, x \in \{0,\dots,15\}.
+  \end{equation}
+  Consequently, all 128 LUT entries for a 16-D input block $x_b$ are computed by 8 sign-flipped 16-point Fast Walsh--Hadamard Transforms ($8 \times \mathrm{FWHT}_{16}$) using \textbf{zero floating-point weight multiplications} (only additions, subtractions, and a final bit-shift $\times 0.25$), yielding \texttt{1.5625}, \texttt{2.0625}, and \texttt{2.5625~bpd} at $m = 3, 4, 5$.
+\end{itemize}
+
+\subsection{56-Byte Dual-Bent \texorpdfstring{$K(4)$}{K(4)} Algebra and Chevalley--Warning Sharpness}
+
+For any two $K(4)$ codewords $c(s_w, r_w, j_w)$ and $c(s_a, r_a, j_a)$, their inner product lies strictly in $\{-1,\allowbreak -\tfrac{1}{4},\allowbreak 0,\allowbreak +\tfrac{1}{4},\allowbreak +1\}$. When $r_w = r_a$, the lines lie in the same orthogonal basis ($\pm \delta_{j_w, j_a}$). When $r_w \ne r_a$, the difference $q_{r_w} \oplus q_{r_a}$ is itself a bent function on $\mathbb{F}_2^4$, so its Walsh--Hadamard transform has constant magnitude $4$ and sign given by a single dual bent function $\widetilde{q}_{r_w, r_a}(j_w \oplus j_a) \in \mathbb{F}_2$. Because $\widetilde{q}_{r_w, r_a} = \widetilde{q}_{r_a, r_w}$, all $256 \times 256 = 65{,}536$ code-to-code inner products collapse into a symmetric \textbf{56-byte} table ($28$ unordered coset pairs $\times 16$ bits) that fits permanently in uniform GPU/CPU registers.
+
+A natural question is whether this 56-byte table can be compressed further by choosing a 3-dimensional $\mathbb{F}_2$-linear subspace of cosets so that $\widetilde{q}_{r_w, r_a}$ depends only on $r_w \oplus r_a$ (7 masks = 14 bytes). By the Chevalley--Warning theorem on the degree-2 Pfaffian polynomial $\mathrm{Pf}(M)$ over $\mathbb{F}_2$ for $4\times 4$ skew-symmetric matrices, no 3-dimensional $\mathbb{F}_2$-linear subspace of invertible $4\times 4$ skew-symmetric matrices exists; we formally prove this sharpness bound in Lean~4.
+
+\subsection{RMS-Matched Rescaling and Codebook-Histogram \texorpdfstring{$P V$}{PV} Exactness}
+
+Let $N > 0$ denote quantization noise-to-signal ratio with $t = \sqrt{1+N} > 1$. Three gain choices exist: Unbiased ($\gamma = 1$, $\mathrm{Var} = t^2 > 1$), MMSE ($\gamma = t^{-2}$, $\mathrm{Var} = t^{-2} < 1$), and RMS-Matched ($\gamma = t^{-1}$, $\mathrm{Var} = 1$). RMS-Matched rescaling conserves residual variance exactly across arbitrary Transformer depth while strictly beating unbiased quantization in MSE ($\mathrm{MSE}_{\mathrm{MMSE}} < \mathrm{MSE}_{\mathrm{RMS}} < \mathrm{MSE}_{\mathrm{Unbiased}}$).
+
+For KV-cache value contraction $o = \sum_{s=0}^{S-1} p_s \widehat{v}_s$ over quantized value codes $(k_s, \sigma_s)$ and per-token scales $\alpha_s$, linearity lets us accumulate signed weighted probabilities into a 128-bin codebook histogram $H[k] = \sum_{s : k_s = k} \sigma_s p_s \alpha_s$ during the sequence scan and contract against the codebook \emph{once} per head ($o = \sum_{k=0}^{127} H[k]\, c_k$), eliminating per-token value dequantization entirely.
+
+\subsection{Formal Verification in Pure \texttt{Init/Std}-Only Lean~4.36.0}
+
+The 11 core algebraic theorems are mechanized in standalone \texttt{Init/Std}-only Lean~4.36.0 across \texttt{DualBentK4Proof.lean} and \texttt{RmsRescalingProof.lean} in \texttt{lean/} (zero Mathlib, zero \texttt{sorry}, zero \texttt{native\_decide}, and zero custom axioms), paired with two mandatory failing negative controls in \texttt{lean/neg/} (\texttt{neg\_\allowbreak false\_\allowbreak kerdock\_\allowbreak dim3.lean} and \texttt{neg\_\allowbreak false\_\allowbreak mse\_\allowbreak order.lean}) that CI asserts fail typechecking.
+
+\begin{table}[t]
+\centering
+\caption{Kernel-checked Lean~4.36.0 theorems (\texttt{Init/Std}-only, 0 \texttt{sorryAx}, 0 custom axioms) and negative controls.}
+\label{tab:lean}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{0.44\textwidth}@{}}
+\toprule
+Module & Theorem / Control & Verified Statement \\
+\midrule
+\texttt{DualBentK4} & \texttt{dual\_bent\_table\_56b\_symmetric} & Zero-axiom symmetry \& zero-diagonal of 56B table \\
+\texttt{DualBentK4} & \texttt{dual\_bent\_k4\_all\_16384\_lines} & Exact 56B dot parity across all $128\times 128$ line pairs \\
+\texttt{DualBentK4} & \texttt{dual\_bent\_k4\_sign\_symmetry} & Exhaustive sign-flip parity across all $4\times 64\times 16$ cases \\
+\texttt{DualBentK4} & \texttt{invSkew4\_card} & Exactly 28 invertible $4\times 4$ skew-symmetric matrices over $\mathbb{F}_2$ \\
+\texttt{DualBentK4} & \texttt{no\_f2\_linear\_kerdock\_dim3} & Chevalley--Warning: no dim-3 $\mathbb{F}_2$-linear Kerdock subspace \\
+\texttt{DualBentK4} & \texttt{histogram\_pv\_exact} & Exactness of 128-bin histogram $P V$ for arbitrary length $S$ \\
+\midrule
+\texttt{RmsRescaling} & \texttt{double\_quant\_nsr\_strict} & Strict excess $(1+D_W)(1+D_A)-1 > D_W + D_A$ \\
+\texttt{RmsRescaling} & \texttt{mse\_mmse\_lt\_rms} & Strict ordering $\mathrm{MSE}_{\mathrm{MMSE}} < \mathrm{MSE}_{\mathrm{RMS}}$ for $t=p/q > 1$ \\
+\texttt{RmsRescaling} & \texttt{mse\_rms\_lt\_unbiased} & Strict ordering $\mathrm{MSE}_{\mathrm{RMS}} < \mathrm{MSE}_{\mathrm{Unbiased}}$ \\
+\texttt{RmsRescaling} & \texttt{kkt\_asymmetric\_rate\_dominance} & $M > B$ KKT optimality implies $D_W > D_A$ ($R_a^* > R_w^*$) \\
+\texttt{RmsRescaling} & \texttt{rms\_exact\_unit\_variance} & Exact variance conservation of RMS-Matched gain $\gamma = q/p$ \\
+\midrule
+\texttt{lean/neg/} & \texttt{neg\_false\_\{kerdock\_dim3,mse\_order\}} & Two mandatory failing controls (rejected by Lean~4.36.0 kernel) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Rotations, Block-LDLQ, and Sparse-Logit Group STE QAT}
+
+\paragraph{Exact Non-Power-of-Two Rotations and Hessian-Cayley Folding.}
+Modern Qwen2.5 dimensions ($D = 3584 = 28 \times 128$, $I = 18944 = 37 \times 512$ on 7B; $D = 2048$, $I = 11008 = 43 \times 256$ on 3B) are not powers of two. We construct exact orthogonal Paley-I Kronecker--Hadamard transforms ($H_{28} \otimes H_{128}$ verified to $\|H H^\top - I\|_\infty \le 3.33\times 10^{-16}$) and fold QuaRot/Cayley residual rotations $R_1$ and per-head $R_2$ directly into linear weights prior to quantization; only the lightweight block-FWHT on \texttt{down\_proj} inputs executes online during inference.
+
+\paragraph{Group-FP8 Block-LDLQ + LDLQ-Anchored Direct E2E Group STE QAT.}
+Stage~5.1 initializes each layer with Hessian-aware Group-FP8 Block-LDLQ (jointly optimizing FP8 \texttt{E4M3FN} group scales inside the LDLQ error-feedback loop rather than post-hoc scale snapping) plus 128-sequence disjoint calibration. Stage~5.2 then refines the packed checkpoints end-to-end on \textbf{4,194,304 train tokens} + 32,768 disjoint validation tokens (50/50 C4-train + FineWeb-Edu, seed \texttt{20261208}, train SHA-256 \texttt{760a2e44ecf3...}, verified \textbf{0} 32-token overlaps against WikiText-2 test, C4 val, and $S=4096$):
+\begin{itemize}
+  \item \textbf{Streamed Pure Sparse Teacher KL:} Rather than holding a 14~GiB FP16 teacher on GPU, we pre-stream Top-128 teacher logits plus residual tail mass ($< 0.25$~GiB active teacher RAM, \texttt{ce\_weight=0.0}).
+  \item \textbf{Voronoi-Safe Sub-Cell Group STE:} Sequential bottom-to-top layer groups update FP16-anchored latent weights $u_{\mathrm{lat}}$ with continuous FP32 scales and suffix co-adaptation under a strict monotone \texttt{val\_kl} accept/reject guard, followed by global OCP FP8 \texttt{E4M3FN} scale lock. Algebraic $K(4)$ codebooks stay strictly frozen (\texttt{0.0} drift, preserving zero-multiply $8\times\mathrm{FWHT}_{16}$), while \texttt{8D-MultiShell-128} jointly adapts its 128 centroids and stage gains.
+  \item \textbf{Single-GPU Efficiency:} Every 7B QAT run fits in 10.79--11.61~GiB peak VRAM on a single 16~GiB RTX~4070~Ti~SUPER (1.8--3.4~hours wall time) and yields \texttt{0.0} Layer-0 dense-vs-packed reconstruction error.
+\end{itemize}
+
+\paragraph{Full-Stack Memory Compression: \texttt{OptLR32 1.0b} MIPS and \texttt{kvhist20}.}
+On \texttt{Qwen2.5-7B}, the untied \texttt{lm\_head} ($152{,}064 \times 3{,}584$ BF16) weighs \texttt{1,039.5~MiB} and consumes over a third of per-token decode bandwidth. Our \texttt{OptLR32 1.0b} index decomposes \texttt{lm\_head} into mean vector $\mu$, rank-32 INT8 low-rank projection, and 2-stage $K(4)$ residual codes (\texttt{70.4~MiB}, $14.6\times$ smaller), pruning the vocabulary to $K=512$ candidates in Stage~1 and reranking exact BF16 rows in Stage~2 (\texttt{100.00\%} exact top-1 match at $K \ge 256$, max logit error $3.8\times 10^{-5}$).
+
+For KV cache compression (\texttt{kvhist20}), 4 sink tokens remain FP16 while all remaining tokens are encoded online into 2-stage \texttt{8D-MultiShell} codes plus FP16 head scales ($7.51\times$ smaller at 16K context: \texttt{906.5 $\to$ 120.6~MiB} on 7B, \texttt{582.8 $\to$ 77.5~MiB} on 3B). Crucially, \texttt{Qwen2.5-7B} exhibits massive \texttt{k\_proj.bias} magnitudes (up to \texttt{171.0} at Layer~0 and \texttt{414.0} at Layer~27); subtracting \texttt{k\_bias} before key quantization and evaluating $\langle \mathrm{RoPE}(q, t), \mathrm{RoPE}(k_{\mathrm{bias}}, s)\rangle$ analytically prevents catastrophic perplexity collapse (8-block WT2 \texttt{15,224.24} without separation vs.\ \texttt{10.44} with analytical separation).
+
+\section{Standalone Zero-Python C++20 Runtime Architecture}
+
+To eliminate Python/PyTorch runtime overhead completely, we ship a standalone C++20 engine (\texttt{spherelut-cli}, \texttt{spherelut-bench}) built with zero external library dependencies:
+\begin{itemize}
+  \item \textbf{\texttt{.slm} v1 Binary Format:} 256-byte packed header with magic \texttt{SLM1}, embedded full-file SHA-256 digest checked on load (mandatory default \texttt{--verify-sha256}), zero-copy \texttt{MapViewOfFile} (Windows) / \texttt{mmap} (POSIX), and optional \texttt{kvhist20} + \texttt{mips10} indices.
+  \item \textbf{CUDA \texttt{sm\_89} Backend (Zero CUDA SDK):} Dynamically loads \texttt{nvcuda.dll}/\texttt{libcuda.so.1} and compiles \texttt{runtime/spherelut\_sm89\_decode.cu} directly to a \texttt{312.7~KiB} \texttt{sm\_89} CUBIN via dynamic NVRTC (no \texttt{nvcc} or CUDA Toolkit headers required). Weights repack at load into 32-row coalesced \texttt{uint4}/\texttt{uint2} tiles with Split-K GEMV saturating all 66 SMs, 16-way Split-S FlashDecoding for FP16 KV, and full-model CUDA Graph capture eliminating $\sim$220 per-token WDDM kernel-launch overheads.
+  \item \textbf{Zen~5 AVX-512 Backend (+ Portable Scalar Fallback):} Weights repack into 64-row cache-line tiles. Per-group 15-bit quantized LUTs execute via \texttt{VPERMI2W} (512-bit 16-bit table permutes) across an 8-thread pinned spin-barrier pool, alongside exact FP32 L1D LUT and \texttt{VPERMI2B} modes. On CPUs without AVX-512 (or ARM64), CMake builds a bit-faithful portable C++20 scalar fallback.
+\end{itemize}
+
+\section{Experimental Evaluation}
+
+\paragraph{Protocol and Hardware.}
+All measurements were collected quiescently on a single workstation: NVIDIA GeForce RTX~4070~Ti~SUPER (\texttt{sm\_89}, 16~GiB GDDR6X, \texttt{504~GB/s} peak DRAM) and AMD Ryzen~7~9800X3D (8C/16T Zen~5 AVX-512, 96~MiB 3D V-Cache, 64~GiB DDR5). Every \texttt{llama.cpp} baseline (build \texttt{12987}, commit \texttt{ef708d40d}) evaluates the \emph{exact same base checkpoints} (\texttt{Qwen/Qwen2.5-7B} and \texttt{Qwen/Qwen2.5-3B}, never \texttt{-Instruct}). We report both non-overlapping WT2 Full (\texttt{[1..2048)}) and WT2 Half (\texttt{[1024..2048)}, matching \texttt{llama-perplexity -c 2048}), C4 Val, $S=4096$, and 4-task zero-shot accuracy (LAMBADA 1000, PIQA 1838, ARC-E 2376, HellaSwag 1000). Runtime throughput uses median of 5 repeats (\texttt{--tg 128 --pp 512}).
+
+\begin{table}[t]
+\centering
+\caption{Quality progression on \texttt{Qwen/Qwen2.5-7B} and \texttt{3B} (Stage~5.1 PTQ $\to$ Stage~5.2 Sparse-Logit Group STE QAT) versus BF16 reference and apples-to-apples \texttt{llama.cpp} base GGUFs.}
+\label{tab:quality}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+M & Method & bpd & WT2 Full & WT2 Half & C4 Val & $S=4\text{K}$ & ZS Avg \\
+\midrule
+7B & BF16 Reference & 16.00 & 6.85 & 6.15 & 11.47 & 6.18 & 75.92\% \\
+7B & Had W2A16-LDLQ (PTQ) & 2.06 & 12.86 & 11.45 & 17.85 & --- & 62.51\% \\
+7B & 3x $K(4)$ [0-mul] (PTQ $\to$ \textbf{QAT}) & \textbf{1.56} & 26.8$\to$\textbf{12.55} & 23.6$\to$\textbf{11.09} & 32.1$\to$\textbf{17.20} & \textbf{11.18} & 48.5$\to$\textbf{60.9\%} \\
+7B & 4x $K(4)$ [0-mul] (PTQ $\to$ \textbf{QAT}) & \textbf{2.06} & 9.49$\to$\textbf{9.22} & 8.48$\to$\textbf{8.26} & 14.16$\to$\textbf{13.85} & \textbf{8.26} & 71.3$\to$\textbf{71.8\%} \\
+7B & 8D-MS-128 (PTQ $\to$ \textbf{QAT}) & \textbf{2.06} & 9.37$\to$\textbf{9.11} & 8.38$\to$\textbf{8.14} & 14.04$\to$\textbf{13.75} & \textbf{8.17} & 70.4$\to$\textbf{71.7\%} \\
+7B & 5x $K(4)$ [0-mul] (PTQ $\to$ \textbf{QAT}) & \textbf{2.56} & 8.16$\to$\textbf{8.04} & 7.34$\to$\textbf{7.23} & 12.89$\to$\textbf{12.70} & \textbf{7.24} & 73.9$\to$\textbf{74.5\%} \\
+7B & 8D-MS-2.75b (5.1 PTQ) & 2.81 & 7.82 & 7.03 & 12.48 & 7.03 & 73.97\% \\
+7B & \texttt{llama.cpp} \texttt{IQ2\_XXS} / \texttt{IQ2\_XS} & 2.39/2.59 & --- & 10.05/8.28 & --- & --- & --- \\
+7B & \texttt{llama.cpp} \texttt{Q2\_K} / \texttt{Q3\_K\_S} / \texttt{Q4\_K\_M} & 3.17--4.92 & --- & 7.32/6.94/6.23 & --- & --- & --- \\
+\midrule
+3B & BF16 Reference & 16.00 & 8.03 & 7.20 & 12.86 & 7.20 & 72.21\% \\
+3B & 8D-MS-128 (PTQ $\to$ \textbf{QAT}) & \textbf{2.06} & 12.4$\to$\textbf{11.88} & 11.0$\to$\textbf{10.66} & 17.3$\to$\textbf{16.89} & \textbf{10.64} & 62.7$\to$\textbf{63.4\%} \\
+3B & 5x $K(4)$ / 8D-MS-2.75b (PTQ) & 2.56/2.81 & 10.3/9.68 & 9.17/8.63 & 15.2/14.6 & 9.20/8.64 & 67.3/68.9\% \\
+3B & \texttt{llama.cpp} \texttt{IQ2\_XXS} / \texttt{IQ2\_XS} / \texttt{Q2\_K} & 2.46--3.30 & --- & 15.8/11.7/9.10 & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Exact Standalone Parity (16/16 Runs, Zero-Python Environment).}
+Executed under a stripped bare Windows environment (\texttt{PATH=C:\textbackslash Windows\textbackslash System32;C:\textbackslash Windows}, zero Python DLLs), all 16 real-checkpoint runs (7 CUDA \texttt{sm\_89} + 9 CPU AVX-512 \texttt{fp32}/\texttt{VPERMI2W i16} across 3B and 7B) achieved:
+\begin{itemize}
+  \item \textbf{Layer-0 Single-Projection Parity:} $\max |y_{\mathrm{cpp}} - y_{\mathrm{pt}}| \le 7.63\times 10^{-6}$ (CUDA and CPU \texttt{fp32}) and $\le 2.10\times 10^{-4}$ (CPU \texttt{VPERMI2W i16}).
+  \item \textbf{Full-Model Autoregressive Identity:} \textbf{128/128 (100.0\%)} exact greedy token identity vs.\ live FP32 HuggingFace \texttt{Qwen2ForCausalLM} on every run, with FP64 logit cosine \texttt{1.00000000} on all 7 CUDA runs and $\ge 0.99999998$ across all 9 CPU runs (single-step logit $\max|\Delta| \in [8.29\times 10^{-4}, 3.19\times 10^{-3}]$ from 28--36 layer FMA reassociation and BF16 head storage).
+  \item \textbf{MIPS \& Integrity Gates:} \textbf{16/16} exact greedy tokens on \texttt{fp16+mips10} across every tested checkpoint and \textbf{100\%} 1-byte payload SHA-256 tamper rejection (\texttt{rc=1}).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Quiescent head-to-head decode throughput (median tok/s, \texttt{tg128}) on RTX~4070~Ti~SUPER (\texttt{sm\_89}, \texttt{504~GB/s}) and Ryzen~7~9800X3D (AVX-512, 8T) vs.\ \texttt{llama.cpp} b12987 (\texttt{ef708d40d}). All SphereLUT rows use \texttt{fp16+mips10} unless noted (\texttt{+fp16} = full BF16 head).}
+\label{tab:perf}
+\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+ & & & & \multicolumn{3}{c}{GPU \texttt{sm\_89} (tok/s)} & \multicolumn{2}{c}{CPU 8T} & 16K Mem \\
+\cmidrule(lr){5-7} \cmidrule(lr){8-9}
+M & Config & bpd & WT2 & $S=0$ & $4\text{K}$ & $16\text{K}$ & $S=0$ & $4\text{K}$ & VRAM/RAM \\
+\midrule
+7B & \textbf{3x $K(4)$ QAT} [0-mul] & \textbf{1.56} & 11.09 & \textbf{304.9} & \textbf{232.6} & \textbf{139.2} & \textbf{39.7} & \textbf{29.5} & 3.38/2.14G \\
+7B & \textbf{4x $K(4)$ QAT} [0-mul] & \textbf{2.06} & \textbf{8.26} & \textbf{249.2} & \textbf{201.2} & \textbf{127.3} & \textbf{31.4} & \textbf{24.8} & 3.71/2.52G \\
+7B & 4x $K(4)$ QAT (+fp16) & 2.06 & 8.26 & 180.8 & 154.0 & 106.6 & 20.7 & 17.7 & 3.64/3.47G \\
+7B & \textbf{8D-MS-128 QAT} & \textbf{2.06} & \textbf{8.14} & \textbf{238.8} & \textbf{193.3} & \textbf{123.9} & \textbf{32.3} & \textbf{25.4} & 3.72/2.52G \\
+7B & 8D-MS-128 QAT (+fp16) & 2.06 & 8.14 & 174.7 & 149.0 & 104.2 & 21.1 & 18.0 & 3.64/3.47G \\
+7B & \textbf{5x $K(4)$ QAT} [0-mul] & \textbf{2.56} & \textbf{7.23} & \textbf{215.2} & \textbf{178.0} & \textbf{117.8} & \textbf{25.9} & \textbf{21.3} & 4.09/2.90G \\
+7B & 8D-MS-2.75b (PTQ) & 2.81 & 7.03 & 185.1 & 156.4 & 107.6 & 22.6 & 19.0 & 4.48/3.28G \\
+7B & \texttt{llama.cpp} \texttt{IQ2\_XXS} & 2.39 & 10.05 & 188.3 & 169.2 & --- & 17.5 & 13.4 & --- \\
+7B & \texttt{llama.cpp} \texttt{IQ2\_XS} & 2.59 & 8.28 & 171.3 & 155.2 & --- & 16.2 & 12.8 & --- \\
+7B & \texttt{llama.cpp} \texttt{Q2\_K} & 3.17 & 7.32 & 164.0 & 151.8 & --- & 19.9 & 14.5 & --- \\
+7B & \texttt{llama.cpp} \texttt{Q3\_K\_S} & 3.67 & 6.94 & 145.0 & 133.0 & --- & 16.5 & 12.4 & --- \\
+7B & \texttt{llama.cpp} \texttt{Q4\_K\_M} & 4.92 & 6.23 & 111.7 & 108.5 & --- & 13.5 & 11.3 & --- \\
+\midrule
+3B & \textbf{8D-MS-128 QAT} & \textbf{2.06} & \textbf{10.66} & \textbf{374.5} & \textbf{260.6} & \textbf{135.2} & \textbf{72.6} & \textbf{50.3} & 1.97/1.28G \\
+3B & 8D-MS-128 (\texttt{kv20+mips}) & 2.06 & --- & 201.5 & 19.6 & 5.4 & 63.5 & 25.9 & \textbf{1.48/0.79G} \\
+3B & 5x $K(4)$ (PTQ) [0-mul] & 2.56 & 9.17 & 349.8 & 248.2 & 131.8 & 57.7 & 42.8 & 2.14/1.44G \\
+3B & \texttt{llama.cpp} \texttt{IQ2\_XXS} & 2.46 & 15.78 & 294.7 & 251.0 & --- & 39.4 & 29.1 & --- \\
+3B & \texttt{llama.cpp} \texttt{IQ2\_XS} & 2.67 & 11.70 & 257.0 & 243.8 & --- & 40.1 & 28.0 & --- \\
+3B & \texttt{llama.cpp} \texttt{Q2\_K} / \texttt{Q4\_K\_M} & 3.30/5.00 & 9.1/7.3 & 258/227 & 246/207 & --- & 45.6/30.9 & 29.8/24.0 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Silicon Microbenchmark Context (Stage~4).}
+Standalone Cold-L2 microbenchmarks on the RTX 4070 Ti SUPER (128~MiB L2 flush) confirm that 4-stage $K(4)$ shared-memory LUT GEMV reaches 566.6~GB/s effective bandwidth (4.53~TFLOP/s eq.) on $28{,}672\times 4{,}096$ projections, while the 56-byte Dual-Bent uniform-register 0.5b kernel hits 13.55~TFLOP/s eq.\ ($17.3\,\mu\text{s}$). On Ryzen~7 9800X3D, an L3-resident 0.5b 1B working set (77.25~MiB inside the 96~MiB 3D V-Cache) scans at 557.2~GB/s (0.145~ms), and Cold-L3 DDR5 2.0b SphereLUT achieves 62.0~GB/s ($2.22\times$ faster than INT4 dequant).
+
+\section{Honest Architectural Trade-Offs and Limitations (v1.0.0)}
+
+We explicitly document three current v1.0.0 boundaries to guide deployment and v1.1.0 engineering:
+\begin{enumerate}
+  \item \textbf{Prompt Prefill (\texttt{pp512}):} SphereLUT v1.0.0 executes batched prefill ($B_T=16$) strictly through exact LUTs without Tensor-Core FP16 dequant+GEMM (407--585~tok/s 7B GPU, 653--859~tok/s 3B GPU; 69--114~tok/s 7B CPU), whereas \texttt{llama.cpp} dequantizes weights to FP16 for large $B_T$ and dispatches to cuBLAS Tensor Cores (5,359--7,304~tok/s GPU) and AVX-512 GEMM (1,673--2,655~tok/s CPU). Adding a fused dequant-to-FP16 WMMA/cuBLAS prefill path strictly for $B_T \ge 16$ while keeping decode 100\% LUT-native is scheduled for v1.1.0.
+  \item \textbf{Long-Context GPU \texttt{kvhist20} Parallelism:} While \texttt{kvhist20} cuts 16K KV cache $7.51\times$ (906.5 $\to$ 120.6~MiB on 7B) and keeps 3B CPU active RAM down to 0.785~GiB, the v1.0.0 GPU \texttt{kvhist20} kernel launches 1~CTA per query head (serial scan over $S$), dropping 7B GPU decode to 35.9--40.1~tok/s at $S=4096$ (versus 193.3--232.6~tok/s with 16-way Split-S FP16 FlashDecoding). Porting \texttt{kvhist20} to Split-S FlashDecoding with parallel histogram reduction is planned for v1.1.0.
+  \item \textbf{\texttt{.slm} v1 On-Disk Footprint:} \texttt{.slm} v1 retains full BF16 \texttt{embed\_tokens} and \texttt{lm\_head} (2.04~GiB on 7B) plus the 70.4~MiB \texttt{OptLR32} index alongside the 1.19--1.95~GiB packed body (3.29--4.43~GiB on disk), whereas GGUF quantizes embeddings and head to \texttt{Q4\_K}/\texttt{Q6\_K}. At runtime with \texttt{--head-mode mips10}, CPU touches only the 70.4~MiB MIPS index plus top-512 rerank rows (1.76--2.90~GiB active 7B RAM including 16K KV).
+\end{enumerate}
+
+\section{Reproducibility, Licensing, and AI Disclosure}
+
+All source code, C++20/CUDA/AVX-512 runtime kernels, Lean~4.36.0 proofs, negative controls, trained codebooks, and raw Stage~0--5 JSON artifacts are archived at \url{https://github.com/inSeas0n/SphereLUT}. Five verified Stage~5.2 QAT \texttt{.slm} checkpoints derived from Apache-2.0 Qwen2.5-3B and Qwen2.5-7B are staged for HuggingFace Hub (\url{https://huggingface.co/inSeas0n/SphereLUT-Qwen2.5}). Code, runtime, and Lean~4 proofs are dual-licensed MIT or Apache-2.0; trained codebooks and benchmark tables are CC0-1.0; this manuscript is CC-BY-4.0; derived Qwen2.5 \texttt{.slm} checkpoints carry Apache-2.0.
+
+\paragraph{AI Assistance Disclosure.}
+Gemini~4 Neon~xHigh assisted with implementation scaffolding, kernel engineering, Lean~4 proof structuring, and manuscript drafting. All mathematical derivations, Lean~4.36.0 kernel proofs, parity gates, and empirical benchmarks were independently executed and verified by the author.
+
+\begin{thebibliography}{9}
+\bibitem{ashkboos2024quarot}
+S.~Ashkboos, A.~Mohtashami, M.~L.~Croci, B.~Li, P.~Cameron, M.~Jaggi, D.~Alistarh, T.~Hoefler, and J.~Hensman.
+\newblock QuaRot: Outlier-free 4-bit inference in rotated LLMs.
+\newblock \emph{NeurIPS}, 2024.
+
+\bibitem{tseng2024quip}
+A.~Tseng, J.~Chee, Q.~Sun, V.~Kuleshov, and C.~De~Sa.
+\newblock QuIP\#: Even better LLM quantization with Hadamard incoherence and lattice codebooks.
+\newblock \emph{ICML}, 2024.
+
+\bibitem{tseng2024qtip}
+A.~Tseng, Q.~Sun, D.~Hou, and C.~De~Sa.
+\newblock QTIP: Quantization with trellises and incoherence processing.
+\newblock \emph{NeurIPS}, 2024.
+
+\bibitem{malinovskii2024pv}
+V.~Malinovskii, D.~Mazur, I.~Ilin, D.~Kuznedelev, K.~Burlachenko, K.~Yi, D.~Alistarh, and P.~Richtarik.
+\newblock PV-Tuning: Beyond straight-through estimation for extreme LLM compression.
+\newblock \emph{NeurIPS}, 2024.
+
+\bibitem{llamacpp}
+G.~Gerganov et~al.
+\newblock \texttt{llama.cpp}: LLM inference in C/C++.
+\newblock \url{https://github.com/ggml-org/llama.cpp}, build 12987 (\texttt{ef708d40d}), 2026.
+
+\bibitem{qwen25}
+Qwen Team.
+\newblock Qwen2.5 technical report.
+\newblock \emph{arXiv:2412.15115}, 2024.
+
+\bibitem{endres2026latticesimd}
+J.~D.~Endres.
+\newblock \texttt{lattice-simd}: Bare-metal exact-integer Nested Voronoi, GFNI/lop3 superoptimization, and SphereLUT kernels with Lean~4.36.0 \& Z3 verification.
+\newblock Zenodo DOI \href{https://doi.org/10.5281/zenodo.25025978}{10.5281/zenodo.25025978}, 2026.
+
+\bibitem{endres2026conerabitq}
+J.~D.~Endres.
+\newblock Cone-RaBitQ \& SphereScan: Optimal spherical quantization for vector search.
+\newblock Zenodo DOI \href{https://doi.org/10.5281/zenodo.25025078}{10.5281/zenodo.25025078}, 2026.
+\end{thebibliography}
+
+\end{document}

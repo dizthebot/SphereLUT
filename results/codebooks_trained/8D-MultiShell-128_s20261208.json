@@ -1,0 +1,20 @@
+{
+  "name": "8D-MultiShell-128",
+  "d": 8,
+  "num_stages": 2,
+  "num_lines": [
+    128,
+    128
+  ],
+  "gammas": [
+    1.0,
+    0.62
+  ],
+  "bpd_code": 2.0,
+  "shared_lut": true,
+  "unit_norm": true,
+  "train_sqnr_db": 9.441,
+  "seed": 20261208,
+  "sha256": "5fb96e2d20a09386a5184f88e24bf989cf5e45282a7ed3a40528a312db48afe9",
+  "path": "results/codebooks_trained/8D-MultiShell-128_s20261208.npz"
+}

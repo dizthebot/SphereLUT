@@ -1,0 +1,71 @@
+{
+  "HuggingFaceTB__SmolLM2-1.7B": {
+    "c4_val_shape": [
+      256,
+      2048
+    ],
+    "c4_val_tokens_sha256": "07e8e69f91202664d7b699540541702fe0b06a40d6639e41810eee38a4a8ba50",
+    "cal_shape": [
+      128,
+      2048
+    ],
+    "cal_tokens_sha256": "5e24137d796d0e27876aebbe01168c6c91a85865035aafbc998e311ba340546d",
+    "probe_tokens_sha256": "be324e4bdf9f803419cfadfe75b08b68e1c3ea3f946e1ecc08f7a9dec852ba93",
+    "s4096_shape": [
+      32,
+      4096
+    ],
+    "s4096_tokens_sha256": "79d925125fb3b7d0303ffdbc2064b8128482c0084e9c3cff42d84920bb18e4a7",
+    "wt2_shape": [
+      148,
+      2048
+    ],
+    "wt2_tokens_sha256": "f529139c1bb16efc41a3b53e3a7b77ab29158b21867b96213d5b714affd1a7b4"
+  },
+  "Qwen__Qwen2.5-1.5B": {
+    "c4_val_shape": [
+      256,
+      2048
+    ],
+    "c4_val_tokens_sha256": "728d15129e4b47e7ade0bcfc1f4245c25dc91a92e792b4b3ab31f4f39159ec8d",
+    "cal_shape": [
+      128,
+      2048
+    ],
+    "cal_tokens_sha256": "539be9b10fdea7182b49583cc2f1d2d033ce430fd8e8830fb0959733a10fdc33",
+    "probe_tokens_sha256": "13ef83b165119e7d67fd735e013f410520e0e8d6a6c4eec6b8d700c509619a92",
+    "s4096_shape": [
+      32,
+      4096
+    ],
+    "s4096_tokens_sha256": "9723a95d2f65e5fc8e1eebf72d837688005e594b2b8b0a0b291427cdaa4bcfcc",
+    "wt2_shape": [
+      146,
+      2048
+    ],
+    "wt2_tokens_sha256": "9a590bbe468c4971af409387aaac3a7e917bcf6503ef5a8588b501128c84483b"
+  },
+  "Qwen__Qwen2.5-3B": {
+    "c4_val_shape": [
+      256,
+      2048
+    ],
+    "c4_val_tokens_sha256": "728d15129e4b47e7ade0bcfc1f4245c25dc91a92e792b4b3ab31f4f39159ec8d",
+    "cal_shape": [
+      128,
+      2048
+    ],
+    "cal_tokens_sha256": "539be9b10fdea7182b49583cc2f1d2d033ce430fd8e8830fb0959733a10fdc33",
+    "probe_tokens_sha256": "13ef83b165119e7d67fd735e013f410520e0e8d6a6c4eec6b8d700c509619a92",
+    "s4096_shape": [
+      32,
+      4096
+    ],
+    "s4096_tokens_sha256": "9723a95d2f65e5fc8e1eebf72d837688005e594b2b8b0a0b291427cdaa4bcfcc",
+    "wt2_shape": [
+      146,
+      2048
+    ],
+    "wt2_tokens_sha256": "9a590bbe468c4971af409387aaac3a7e917bcf6503ef5a8588b501128c84483b"
+  }
+}

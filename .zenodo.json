@@ -1,0 +1,48 @@
+{
+  "title": "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs",
+  "description": "End-to-end dequantization-free lattice-native LLM quantization, Sparse-Logit LDLQ-Anchored Group STE QAT, Lean 4.36.0 formal verification, and standalone zero-Python C++20 runtime targeting NVIDIA sm_89 CUDA (via zero-SDK dynamic NVRTC) and Zen 5 AVX-512 (VPERMI2W, with portable C++20 scalar fallback). Documents the full scientific arc from the honest Stage 2 PTQ falsification (GO=0, PIVOT=9, KILL=82 across 1.5B-3B) to Stage 5 Pareto dominance over llama.cpp b12987 on identical Qwen/Qwen2.5-7B and Qwen/Qwen2.5-3B base checkpoints: up to 304.87 tok/s (7B 1.56b 3x K(4) zero-multiply), 249.24 tok/s (7B 2.06b 4x K(4), WT2 Half 8.2628, +45.5% faster than IQ2_XS), 238.77 tok/s (7B 2.06b 8D-MS-128, WT2 Half 8.1449), 215.21 tok/s (7B 2.56b 5x K(4), WT2 Half 7.2325, beating Q2_K in both speed and PPL), and 39.72 / 72.59 tok/s on 8-core Zen 5 AVX-512 (1.57x-2.94x llama.cpp). Includes 16/16 exact 128/128 greedy parity verification vs FP32 PyTorch (cosine = 1.00000000 on CUDA), full-file SHA-256 .slm v1 integrity checks, OptLR32 1.0b MIPS lm_head (14.6x compression, 16/16 exact match), kvhist20 codebook-histogram KV compression (7.51x reduction with analytical RoPE(k_bias, s) separation), 11 pure Init/Std-only Lean 4.36.0 theorems (56-byte Dual-Bent K(4) algebra, Chevalley-Warning sharpness obstruction, RMS-matched variance conservation, KKT asymmetric rate dominance, exact histogram P@V) with 2 failing negative .lean controls, and an arXiv-ready LaTeX preprint. AI assistance disclosure: Gemini 4 Neon xHigh assisted with implementation scaffolding, kernel engineering, Lean 4 proof structuring, and manuscript drafting; all mathematics, proofs, parity verifications, and benchmarks remain human-verified. Hybrid licensing: MIT OR Apache-2.0 (code, runtime, tests, Lean 4 proofs), CC0-1.0 (trained codebooks and benchmark data), CC-BY-4.0 (paper/ manuscript), and Apache-2.0 for derived Qwen2.5 .slm checkpoints on HuggingFace.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "MIT",
+  "creators": [
+    {
+      "name": "Endres, Jordan D.",
+      "orcid": "0009-0007-1081-324X"
+    }
+  ],
+  "keywords": [
+    "LLM quantization",
+    "lookup table",
+    "vector quantization",
+    "lattice quantization",
+    "Kerdock code",
+    "CUDA",
+    "NVRTC",
+    "AVX-512",
+    "quantization-aware training",
+    "Lean 4",
+    "inference engine"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/inSeas0n/SphereLUT",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://jordanendres.com/spherelut",
+      "relation": "isDocumentedBy",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://github.com/inSeas0n/lattice-simd",
+      "relation": "references",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://github.com/inSeas0n/Cone-RaBitQ",
+      "relation": "references",
+      "scheme": "url"
+    }
+  ]
+}

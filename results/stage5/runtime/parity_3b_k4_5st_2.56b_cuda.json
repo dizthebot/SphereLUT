@@ -1,0 +1,97 @@
+{
+  "model_id": "Qwen/Qwen2.5-3B",
+  "run_id": "s5_k4_5st_2.56b_cayley_e2e",
+  "codebook_name": "K4-5st",
+  "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+  "kernel_info": "sm89_NVRTC13_ExactFP32LUT_K4_8xFWHT16_CUDAGraph",
+  "lut_mode": "auto",
+  "bare_zero_python_env": true,
+  "sha256_verified": true,
+  "layer0_vs_saved_fp16": {
+    "q": {
+      "max_abs_vs_saved_fp16": 0.03814,
+      "cosine_vs_saved_fp16": 0.9999974,
+      "max_abs_vs_pt_fp32": 1.91e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "k": {
+      "max_abs_vs_saved_fp16": 0.249573,
+      "cosine_vs_saved_fp16": 0.9999985,
+      "max_abs_vs_pt_fp32": 7.63e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "v": {
+      "max_abs_vs_saved_fp16": 0.002325,
+      "cosine_vs_saved_fp16": 0.9999951,
+      "max_abs_vs_pt_fp32": 1.8e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "o": {
+      "max_abs_vs_saved_fp16": 0.002344,
+      "cosine_vs_saved_fp16": 0.9999979,
+      "max_abs_vs_pt_fp32": 1.8e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "gate": {
+      "max_abs_vs_saved_fp16": 0.008171,
+      "cosine_vs_saved_fp16": 0.9999965,
+      "max_abs_vs_pt_fp32": 7.2e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "up": {
+      "max_abs_vs_saved_fp16": 0.005045,
+      "cosine_vs_saved_fp16": 0.9999956,
+      "max_abs_vs_pt_fp32": 3e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "down": {
+      "max_abs_vs_saved_fp16": 0.003774,
+      "cosine_vs_saved_fp16": 0.9999963,
+      "max_abs_vs_pt_fp32": 3.6e-07,
+      "cosine_vs_pt_fp32": 1.0
+    }
+  },
+  "full32_vs_saved_hf_fp16": {
+    "cosine": 0.9997625,
+    "top1_match": true
+  },
+  "full_vs_pytorch_fp32": {
+    "prompt_len": 16,
+    "max_abs_diff": 0.0013924,
+    "mean_abs_diff": 0.0001625,
+    "cosine": 1.0,
+    "vs_fp32_kv_max_abs_diff": 0.005023,
+    "vs_fp32_kv_cosine": 0.99999995,
+    "greedy_match_count": 128,
+    "greedy_total": 128,
+    "greedy_exact_pct": 100.0,
+    "first_mismatch_idx": -1
+  },
+  "cli_gen_tok_s": 265.5166,
+  "peak_vram_gib": 1.5234,
+  "extra_modes": {
+    "fp16+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "16/16",
+      "gen_tok_s": 334.4183,
+      "peak_vram_gib": 1.5664
+    },
+    "kvhist20+fp16": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "5/16",
+      "gen_tok_s": 159.697,
+      "peak_vram_gib": 1.5117
+    },
+    "kvhist20+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "5/16",
+      "gen_tok_s": 186.9369,
+      "peak_vram_gib": 1.5547
+    }
+  },
+  "tamper_test": null,
+  "wall_s": 181.88
+}

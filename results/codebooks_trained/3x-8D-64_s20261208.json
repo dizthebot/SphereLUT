@@ -1,0 +1,22 @@
+{
+  "name": "3x-8D-64",
+  "d": 8,
+  "num_stages": 3,
+  "num_lines": [
+    64,
+    64,
+    64
+  ],
+  "gammas": [
+    1.0,
+    0.5884526834540438,
+    0.3330566976964031
+  ],
+  "bpd_code": 2.625,
+  "shared_lut": true,
+  "unit_norm": true,
+  "train_sqnr_db": 12.5396,
+  "seed": 20261208,
+  "sha256": "742ec331dede841924b79a15e31526e9f930e9261b813212fc5ebcd01027a762",
+  "path": "results\\codebooks_trained\\3x-8D-64_s20261208.npz"
+}

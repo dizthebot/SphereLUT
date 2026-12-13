@@ -1,0 +1,18 @@
+{
+  "name": "4D-GaussVQ-128",
+  "d": 4,
+  "num_stages": 1,
+  "num_lines": [
+    128
+  ],
+  "gammas": [
+    1.0
+  ],
+  "bpd_code": 2.0,
+  "shared_lut": true,
+  "unit_norm": false,
+  "train_sqnr_db": 9.8234,
+  "seed": 20261208,
+  "sha256": "009030f940de6c48456421fde7df76319f42488c66c193a913780aa01aadc18a",
+  "path": "results/codebooks_trained/4D-GaussVQ-128_s20261208.npz"
+}

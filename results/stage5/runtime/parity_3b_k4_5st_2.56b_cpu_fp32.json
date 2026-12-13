@@ -1,0 +1,102 @@
+{
+  "model_id": "Qwen/Qwen2.5-3B",
+  "run_id": "s5_k4_5st_2.56b_cayley_e2e",
+  "codebook_name": "K4-5st",
+  "backend": "cpu_avx512",
+  "kernel_info": "Zen5_AVX512_fp32_exact_K4_8xFWHT16_T4",
+  "lut_mode": "fp32",
+  "bare_zero_python_env": true,
+  "sha256_verified": true,
+  "layer0_vs_saved_fp16": {
+    "q": {
+      "max_abs_vs_saved_fp16": 0.03814,
+      "cosine_vs_saved_fp16": 0.9999974,
+      "max_abs_vs_pt_fp32": 2.86e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "k": {
+      "max_abs_vs_saved_fp16": 0.249573,
+      "cosine_vs_saved_fp16": 0.9999985,
+      "max_abs_vs_pt_fp32": 7.63e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "v": {
+      "max_abs_vs_saved_fp16": 0.002325,
+      "cosine_vs_saved_fp16": 0.9999951,
+      "max_abs_vs_pt_fp32": 5.4e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "o": {
+      "max_abs_vs_saved_fp16": 0.002344,
+      "cosine_vs_saved_fp16": 0.9999979,
+      "max_abs_vs_pt_fp32": 6e-07,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "gate": {
+      "max_abs_vs_saved_fp16": 0.008171,
+      "cosine_vs_saved_fp16": 0.9999965,
+      "max_abs_vs_pt_fp32": 1.19e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "up": {
+      "max_abs_vs_saved_fp16": 0.005044,
+      "cosine_vs_saved_fp16": 0.9999956,
+      "max_abs_vs_pt_fp32": 1.1e-06,
+      "cosine_vs_pt_fp32": 1.0
+    },
+    "down": {
+      "max_abs_vs_saved_fp16": 0.003774,
+      "cosine_vs_saved_fp16": 0.9999963,
+      "max_abs_vs_pt_fp32": 1.04e-06,
+      "cosine_vs_pt_fp32": 1.0
+    }
+  },
+  "full32_vs_saved_hf_fp16": {
+    "cosine": 0.9997621,
+    "top1_match": true
+  },
+  "full_vs_pytorch_fp32": {
+    "prompt_len": 16,
+    "max_abs_diff": 0.0015233,
+    "mean_abs_diff": 0.0002414,
+    "cosine": 1.0,
+    "vs_fp32_kv_max_abs_diff": 0.0054111,
+    "vs_fp32_kv_cosine": 0.99999994,
+    "greedy_match_count": 128,
+    "greedy_total": 128,
+    "greedy_exact_pct": 100.0,
+    "first_mismatch_idx": -1
+  },
+  "cli_gen_tok_s": 11.381,
+  "peak_vram_gib": 0.0,
+  "extra_modes": {
+    "fp16+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "16/16",
+      "gen_tok_s": 12.7194,
+      "peak_vram_gib": 0.0
+    },
+    "kvhist20+fp16": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "16/16",
+      "gen_tok_s": 11.4672,
+      "peak_vram_gib": 0.0
+    },
+    "kvhist20+mips10": {
+      "ok": true,
+      "top1_prompt_match": true,
+      "match_16": "16/16",
+      "gen_tok_s": 12.0914,
+      "peak_vram_gib": 0.0
+    }
+  },
+  "tamper_test": {
+    "passed": true,
+    "returncode": 1,
+    "flip_offset": 1048576,
+    "stderr_snippet": "ERROR: SLM SHA-256 checksum verification FAILED! expected=46cf9a19f98d7ce6bbf3786734aef788e49b886145e0a0913dc3274036869a2e got=b896011a6a6c24f37a8ba7afb3fa196460c22c893a3073204ad40359bbad50ae"
+  },
+  "wall_s": 161.36
+}

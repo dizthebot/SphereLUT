@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spherelut"
+version = "1.0.0"
+description = "SphereLUT & Dual-Bent K(4): Dequantization-free lattice-native LLM runtime (CUDA sm_89 + AVX-512), Sparse-Logit Group STE QAT, and Lean 4.36.0 proofs"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+authors = [
+    { name = "Jordan D. Endres", email = "jdendres93@gmail.com" },
+]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "sympy>=1.13",
+    "einops>=0.8",
+    "safetensors>=0.4",
+    "huggingface_hub>=0.24",
+    "transformers>=4.48",
+    "accelerate>=1.0",
+    "datasets>=3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+    "ty>=0.0.1a1",
+]
+
+[project.urls]
+Homepage = "https://jordanendres.com/spherelut"
+Repository = "https://github.com/inSeas0n/SphereLUT"
+Documentation = "https://jordanendres.com/spherelut"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

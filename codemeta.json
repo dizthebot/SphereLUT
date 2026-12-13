@@ -1,0 +1,46 @@
+{
+  "@context": "https://w3id.org/codemeta/3.0",
+  "@type": "SoftwareSourceCode",
+  "name": "SphereLUT",
+  "description": "Dequantization-free lattice-native LLM runtime (CUDA sm_89 dynamic NVRTC + Zen 5 AVX-512 VPERMI2W + portable scalar), Sparse-Logit LDLQ-Anchored Group STE QAT, 56-byte Dual-Bent K(4) algebra, OptLR32 1.0b MIPS lm_head, kvhist20 codebook-histogram KV compression, 11 pure Init/Std-only Lean 4.36.0 theorems + 2 negative controls, and arXiv-ready LaTeX preprint.",
+  "version": "1.0.0",
+  "datePublished": "2026-12-13",
+  "license": [
+    "https://spdx.org/licenses/MIT",
+    "https://spdx.org/licenses/Apache-2.0",
+    "https://spdx.org/licenses/CC0-1.0",
+    "https://spdx.org/licenses/CC-BY-4.0"
+  ],
+  "codeRepository": "https://github.com/inSeas0n/SphereLUT",
+  "url": "https://jordanendres.com/spherelut",
+  "author": [
+    {
+      "@type": "Person",
+      "@id": "https://orcid.org/0009-0007-1081-324X",
+      "givenName": "Jordan D.",
+      "familyName": "Endres",
+      "email": "jdendres93@gmail.com",
+      "url": "https://jordanendres.com"
+    }
+  ],
+  "programmingLanguage": [
+    "C++20",
+    "CUDA",
+    "Python",
+    "Lean 4",
+    "LaTeX"
+  ],
+  "keywords": [
+    "llm-quantization",
+    "lookup-table",
+    "vector-quantization",
+    "lattice-quantization",
+    "kerdock-code",
+    "cuda",
+    "nvrtc",
+    "avx512",
+    "qat",
+    "lean4",
+    "inference-engine"
+  ]
+}

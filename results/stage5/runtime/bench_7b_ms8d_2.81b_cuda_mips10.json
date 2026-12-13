@@ -1,0 +1,33 @@
+{
+  "model_path": "cache\\stage5_slm\\qwen25_7b_ms8d_2.81b.slm",
+  "file_gib": 4.4269,
+  "sha256": "4bea15d33f04638c6d595cba79c76ddbbee69049b1d8006a0ea08f56fbca47b4",
+  "sha256_verified": true,
+  "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+  "kernel_info": "sm89_NVRTC13_ExactFP32LUT_MS8D_CUDAGraph",
+  "kv_mode": "fp16",
+  "head_mode": "mips10",
+  "lut_mode": "auto",
+  "d_block": 8,
+  "m_stages": 3,
+  "bpd_eff": 2.8125,
+  "num_layers": 28,
+  "hidden_size": 3584,
+  "open_sha_ms": 11573.5508,
+  "load_ms": 1599.9402,
+  "repack_ms": 1411.4702,
+  "active_mem_gib": 4.3303,
+  "peak_vram_gib": 4.4805,
+  "kv_mem_mib": 906.5000,
+  "pp_tokens": 512,
+  "tg_tokens": 128,
+  "repeats": 5,
+  "pp": {"tokens": 512, "median_tok_s": 452.6966, "mean_tok_s": 452.6152, "std_tok_s": 0.3423, "median_ms": 1131.0002},
+  "tg_s0": {"tokens": 128, "median_tok_s": 185.0876, "mean_tok_s": 185.1319, "std_tok_s": 0.1273, "median_ms": 691.5644},
+  "tg_by_context": {
+    "128": {"context": 128, "tokens": 128, "median_tok_s": 183.0735, "mean_tok_s": 183.1520, "std_tok_s": 0.1946, "median_ms": 699.1726},
+    "1024": {"context": 1024, "tokens": 128, "median_tok_s": 177.0418, "mean_tok_s": 176.9565, "std_tok_s": 0.1483, "median_ms": 722.9932},
+    "4096": {"context": 4096, "tokens": 128, "median_tok_s": 156.3887, "mean_tok_s": 156.4440, "std_tok_s": 0.1997, "median_ms": 818.4734},
+    "16384": {"context": 16384, "tokens": 128, "median_tok_s": 107.6122, "mean_tok_s": 107.6856, "std_tok_s": 0.1239, "median_ms": 1189.4559}
+  }
+}

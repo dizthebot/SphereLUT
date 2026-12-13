@@ -1,0 +1,20 @@
+{
+  "name": "4D-8lines",
+  "d": 4,
+  "num_stages": 2,
+  "num_lines": [
+    8,
+    8
+  ],
+  "gammas": [
+    1.0,
+    0.5356951987291395
+  ],
+  "bpd_code": 2.0,
+  "shared_lut": false,
+  "unit_norm": true,
+  "train_sqnr_db": 8.6968,
+  "seed": 20261208,
+  "sha256": "e7a3b605b08c240931863ab5ef153c0578adabfbaeba4eec68bcb5ee9c730c1c",
+  "path": "results/codebooks_trained/4D-8lines_s20261208.npz"
+}
