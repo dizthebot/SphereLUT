@@ -4,6 +4,7 @@ title: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runti
 type: software
 version: "1.0.0"
 date-released: "2026-12-13"
+doi: "10.5281/zenodo.25168961"
 license:
   - MIT
   - Apache-2.0

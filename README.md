@@ -5,7 +5,10 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Release v1.0.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.25168961"><img src="https://img.shields.io/badge/v1.0.0_DOI-10.5281%2Fzenodo.25168961-01AD57?style=flat-square" alt="Zenodo v1.0.0 DOI"></a>
+  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
   <a href="https://huggingface.co/inSeas0n/SphereLUT-Qwen2.5"><img src="https://img.shields.io/badge/HuggingFace-SphereLUT--Qwen2.5-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/Code-MIT%20%7C%20Apache--2.0-01AD57?style=flat-square" alt="MIT or Apache-2.0"></a>
@@ -154,5 +157,5 @@ pytest -q
 ## Licensing, Citation & AI Disclosure
 
 - **Hybrid Licensing**: Code, runtime, tests, and Lean 4 proofs are dual-licensed under [`LICENSE-MIT`](LICENSE-MIT) or [`LICENSE-APACHE`](LICENSE-APACHE). Trained codebooks and benchmark datasets in `results/` are dedicated under [`LICENSE-DATA-CC0`](LICENSE-DATA-CC0) (`CC0-1.0`). The technical manuscript in `paper/` is licensed under [`LICENSE-PAPER-CCBY4`](LICENSE-PAPER-CCBY4) (`CC-BY-4.0`). Derived Qwen2.5 `.slm` checkpoints on HuggingFace carry `Apache-2.0`.
-- **Citation**: See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
+- **Citation**: Archived on Zenodo (`v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961); Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
 - **AI Assistance Disclosure**: Gemini 4 Neon xHigh assisted with implementation scaffolding, kernel engineering, Lean 4 proof structuring, and manuscript drafting. All mathematical derivations, Lean 4.36.0 kernel proofs, parity verifications, and empirical benchmarks remain human-verified by Jordan D. Endres.

@@ -24,6 +24,7 @@ library_name: spherelut
 Pre-quantized, SHA-256-verified `.slm` v1 checkpoints for **[SphereLUT & Dual-Bent K(4)](https://github.com/inSeas0n/SphereLUT)** — a dequantization-free lattice-native LLM runtime targeting NVIDIA `sm_89` CUDA and Zen 5 AVX-512 (with portable C++20 scalar fallback).
 
 - **Code, Runtime & Lean 4.36.0 Proofs:** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
+- **Zenodo Archival DOI (`v1.0.0`):** [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961) (Concept: [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960))
 - **Interactive Benchmarks & Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
 - **Derived Base Models:** `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Apache-2.0; strictly base checkpoints, never `-Instruct`)
 - **Author:** Jordan D. Endres ([ORCID 0009-0007-1081-324X](https://orcid.org/0009-0007-1081-324X))
