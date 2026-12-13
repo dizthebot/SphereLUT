@@ -173,7 +173,8 @@ def test_packed_code_linear_forward_parity_and_autograd() -> None:
     loss0 = _scalar_loss()
     loss0.backward()
 
-    eps = 1e-3
+    # Strictly affine in each tested tensor -> eps=1e-2 avoids FP32 finite-difference cancellation across BLAS backends
+    eps = 1e-2
     assert x.grad is not None and mod.scales_mult.grad is not None and mod.bias is not None and mod.bias.grad is not None
     assert cb_p.grad is not None and gm_p.grad is not None
 
