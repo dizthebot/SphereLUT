@@ -7,9 +7,10 @@
 namespace slm {
 
 struct RunOptions {
-    std::string kv_mode = "fp16";    // "fp16" | "kvhist20"
-    std::string head_mode = "fp16";  // "fp16" | "mips10"
-    std::string lut_mode = "auto";   // "auto" | "fp32" | "i16" | "i8"
+    std::string kv_mode = "fp16";        // "fp16" | "kvhist20"
+    std::string head_mode = "fp16";      // "fp16" | "mips10"
+    std::string lut_mode = "auto";       // "auto" | "fp32" | "i16" | "i8"
+    std::string prefill_mode = "auto";   // "auto" | "wmma" | "lut"
     int max_context = 4096;
     int num_threads = 8;
     bool use_cuda_graphs = true;

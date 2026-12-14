@@ -2,16 +2,16 @@
   "@context": "https://w3id.org/codemeta/3.0",
   "@type": "SoftwareSourceCode",
   "name": "SphereLUT",
-  "description": "Dequantization-free lattice-native LLM runtime (CUDA sm_89 dynamic NVRTC + Zen 5 AVX-512 VPERMI2W + portable scalar), Sparse-Logit LDLQ-Anchored Group STE QAT, 56-byte Dual-Bent K(4) algebra, OptLR32 1.0b MIPS lm_head, kvhist20 codebook-histogram KV compression, 11 pure Init/Std-only Lean 4.36.0 theorems + 2 negative controls, and arXiv-ready LaTeX preprint.",
-  "version": "1.0.0",
-  "datePublished": "2026-12-13",
+  "description": "Dequantization-free lattice-native LLM runtime (CUDA sm_89 dynamic NVRTC + fused WMMA prefill + Split-S kvhist20 + Zen 5 AVX-512 VPERMI2W + portable scalar + built-in Qwen2.5 BPE tokenizer/ChatML REPL/OpenAI HTTP server + x86 SHA-NI), Sparse-Logit LDLQ-Anchored Group STE QAT, 56-byte Dual-Bent K(4) algebra, OptLR32 1.0b MIPS lm_head, 11 pure Init/Std-only Lean 4.36.0 theorems + 2 negative controls, and 8-page arXiv-ready LaTeX preprint.",
+  "version": "1.1.0",
+  "datePublished": "2026-12-14",
   "license": [
     "https://spdx.org/licenses/MIT",
     "https://spdx.org/licenses/Apache-2.0",
     "https://spdx.org/licenses/CC0-1.0",
     "https://spdx.org/licenses/CC-BY-4.0"
   ],
-  "identifier": "https://doi.org/10.5281/zenodo.25168961",
+  "identifier": "https://doi.org/10.5281/zenodo.25168960",
   "codeRepository": "https://github.com/inSeas0n/SphereLUT",
   "url": "https://jordanendres.com/spherelut",
   "author": [

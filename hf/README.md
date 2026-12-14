@@ -22,14 +22,14 @@ library_name: spherelut
 
 # SphereLUT-Qwen2.5 (Stage 5.2 QAT `.slm` v1 Checkpoints)
 
-![SphereLUT v1.0.0 GPU & CPU Pareto Frontier vs llama.cpp](./spherelut_pareto_launch.png)
+![SphereLUT v1.1.0 GPU & CPU Pareto Frontier vs llama.cpp](./spherelut_pareto_launch.png)
 
-Pre-quantized, SHA-256-verified `.slm` v1 checkpoints for **[SphereLUT & Dual-Bent K(4)](https://github.com/inSeas0n/SphereLUT)** — a dequantization-free lattice-native LLM runtime targeting NVIDIA `sm_89` CUDA and Zen 5 AVX-512 (with portable C++20 scalar fallback).
+Pre-quantized, SHA-256-verified `.slm` v1 checkpoints + `tokenizer.json` for **[SphereLUT & Dual-Bent K(4)](https://github.com/inSeas0n/SphereLUT)** — a dequantization-free lattice-native LLM runtime targeting NVIDIA `sm_89` CUDA (LUT decode + fused WMMA prefill + Split-S `kvhist20`) and Zen 5 AVX-512 (with portable C++20 scalar fallback, built-in Qwen2.5 BPE tokenizer, ChatML REPL, and loopback OpenAI HTTP server).
 
-- **Prebuilt Windows / Linux x64 Binaries (`v1.0.0`):** [GitHub Releases (`v1.0.0`)](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0)
+- **Prebuilt Windows / Linux x64 Binaries (`v1.1.0`):** [GitHub Releases (`v1.1.0`)](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0)
 - **8-Page Technical Preprint (PDF):** [jordanendres.com/papers/spherelut.pdf](https://jordanendres.com/papers/spherelut.pdf) ([Citation Page](https://jordanendres.com/papers/spherelut))
 - **Code, Runtime & Lean 4.36.0 Proofs:** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
-- **Zenodo Archival DOI (`v1.0.0`):** [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961) (Concept: [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960))
+- **Zenodo Archival DOI (Concept — latest version):** [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960) (`v1.0.0`: [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961))
 - **Interactive Benchmarks & Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
 - **Derived Base Models:** `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Apache-2.0; strictly base checkpoints, never `-Instruct`)
 - **Author:** Jordan D. Endres ([ORCID 0009-0007-1081-324X](https://orcid.org/0009-0007-1081-324X))
@@ -51,22 +51,21 @@ All 5 `.slm` binaries include full-file embedded SHA-256 verification headers, `
 ## Quickstart
 
 ```bash
-# 1. Download a prebuilt Windows/Linux x64 binary from GitHub Releases (v1.0.0):
-#    https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0
+# 1. Download a prebuilt Windows/Linux x64 binary from GitHub Releases (v1.1.0):
+#    https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0
 #    (or build from source via CMake: git clone https://github.com/inSeas0n/SphereLUT.git)
 
-# 2. Download a checkpoint from this repository (e.g. 7B 4x K(4) 2.0625 bpd)
-hf download jdendres93/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm --local-dir ./models
+# 2. Download a checkpoint + tokenizer.json from this repository (e.g. 7B 4x K(4) 2.0625 bpd)
+hf download jdendres93/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm tokenizer.json --local-dir ./models
 
-# 3. Verify SHA-256 and run zero-Python inference directly by token IDs
+# 3. Verify SHA-256 and stream text directly with the built-in zero-Python BPE CLI (v1.1.0+)
 ./spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
-  --prompt-ids 151644,8948,198,2610 --n-predict 128
+  --prompt "The Nordstrom-Robinson code K(4) is" --n-predict 128
 
-# Or run text prompts with the thin tokenizer wrapper:
-python3 scripts/run_prompt.py --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
-  --tokenizer Qwen/Qwen2.5-7B --backend cuda \
-  --prompt "The Nordstrom-Robinson code K(4) is"
+# Or start a local loopback OpenAI-compatible HTTP server (http://127.0.0.1:8080/v1/chat/completions):
+./spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
+  --backend cuda --head-mode mips10 --serve --port 8080
 ```
 
 ## Checksums (`SHA256SUMS.txt`)

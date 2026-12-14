@@ -493,6 +493,9 @@ public:
         get_fn(fn_reduce_splitk_, "reduce_splitk_kernel");
         get_fn(fn_gemm_ms8d_batch_, "gemm_ms8d_g128_batch_kernel");
         get_fn(fn_gemm_k4_batch_, "gemm_k4_g128_batch_kernel");
+        get_fn(fn_f32_to_fp16_gscale_, "f32_to_fp16_group_scale_kernel");
+        get_fn(fn_gemm_ms8d_wmma_, "gemm_ms8d_g128_wmma_kernel");
+        get_fn(fn_gemm_k4_wmma_, "gemm_k4_g128_wmma_kernel");
         get_fn(fn_swiglu_fwht_, "swiglu_fwht_mlp_kernel");
         get_fn(fn_signs_fwht_only_, "apply_signs_fwht_only_kernel");
         get_fn(fn_rope_kv_single_, "rope_write_kv_fp16_single_kernel");
@@ -501,7 +504,9 @@ public:
         get_fn(fn_flash_reduce_, "gqa_flash_decode_fp16_reduce_kernel");
         get_fn(fn_prefill_fp16_, "gqa_prefill_fp16_kernel");
         get_fn(fn_rope_kvhist_single_, "rope_write_kvhist20_single_kernel");
-        get_fn(fn_kvhist_decode_, "gqa_kvhist20_decode_kernel");
+        get_fn(fn_rope_kvhist_batch_, "rope_write_kvhist20_batch_kernel");
+        get_fn(fn_kvhist_flash_split_, "gqa_kvhist20_flash_split_kernel");
+        get_fn(fn_prefill_kvhist_, "gqa_prefill_kvhist20_kernel");
         get_fn(fn_lm_head_bf16_, "lm_head_bf16_gemv_kernel");
         get_fn(fn_argmax_s1_, "argmax_stage1_kernel");
         get_fn(fn_argmax_s2_, "argmax_stage2_kernel");
@@ -606,6 +611,19 @@ public:
         }
         d_rope_cos_ = alloc_and_upload(rcos.data(), rcos.size() * sizeof(float));
         d_rope_sin_ = alloc_and_upload(rsin.data(), rsin.size() * sizeof(float));
+        if (use_kvhist20_) {
+            // Upload coalesced transposed [half_d, max_ctx] FP32 RoPE tables (exact on ||k_bias||=414, 100% coalesced!)
+            std::vector<float> rcos_T(static_cast<size_t>(half_d) * max_ctx_);
+            std::vector<float> rsin_T(static_cast<size_t>(half_d) * max_ctx_);
+            for (int i = 0; i < half_d; ++i) {
+                for (int p = 0; p < max_ctx_; ++p) {
+                    rcos_T[static_cast<size_t>(i) * max_ctx_ + p] = rcos[static_cast<size_t>(p) * half_d + i];
+                    rsin_T[static_cast<size_t>(i) * max_ctx_ + p] = rsin[static_cast<size_t>(p) * half_d + i];
+                }
+            }
+            d_rope_cos_T_ = alloc_and_upload(rcos_T.data(), rcos_T.size() * sizeof(float));
+            d_rope_sin_T_ = alloc_and_upload(rsin_T.data(), rsin_T.size() * sizeof(float));
+        }
 
         // 7. Allocate KV caches on GPU
         size_t kv_bytes = 0;
@@ -628,22 +646,25 @@ public:
             d_v_codes_ = alloc_gpu(code_b);
             d_k_scales_ = alloc_gpu(sc_b);
             d_v_scales_ = alloc_gpu(sc_b);
-            d_kvhist_scores_ = alloc_gpu(static_cast<size_t>(num_q_heads_) * max_ctx_ * sizeof(float));
             kv_bytes = sink_b * 2 + code_b * 2 + sc_b * 2;
         }
 
-        // 8. Allocate scratch workspace (supports up to BT=16 batched prefill + split_k + FlashDecoding + MIPS!)
-        const int BT_max = 16;
+        // 8. Allocate scratch workspace (supports up to BT=128 WMMA prefill, BT=16 LUT prefill, split_k, FlashDecoding, MIPS!)
+        const int BT_max = kPrefillChunkWmma;
+        const int BT_lut_max = kPrefillChunkLut;
         const int max_K = std::max(hidden_size_, inter_size_);
         const int max_M = std::max(2 * inter_size_, (num_q_heads_ + 2 * num_kv_heads_) * head_dim_);
         const int max_blocks = max_K / d_block_;
+        const int max_n_grp = max_K / group_size_;
         d_h_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
         d_norm_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
         d_qkv_ = alloc_gpu(static_cast<size_t>(BT_max) * (num_q_heads_ + 2 * num_kv_heads_) * head_dim_ * sizeof(float));
         d_attn_out_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
         d_gate_up_ = alloc_gpu(static_cast<size_t>(BT_max) * 2 * inter_size_ * sizeof(float));
         d_mlp_mid_ = alloc_gpu(static_cast<size_t>(BT_max) * inter_size_ * sizeof(float));
-        d_lut_ = alloc_gpu(static_cast<size_t>(BT_max) * max_blocks * 128 * sizeof(float));
+        d_x_f16_ = alloc_gpu(static_cast<size_t>(BT_max) * max_K * sizeof(uint16_t));
+        d_x_sc_ = alloc_gpu(static_cast<size_t>(BT_max) * max_n_grp * sizeof(float));
+        d_lut_ = alloc_gpu(static_cast<size_t>(BT_lut_max) * max_blocks * 128 * sizeof(float));
         d_splitk_buf_ = alloc_gpu(static_cast<size_t>(16) * max_M * sizeof(float));
         d_flash_o_ = alloc_gpu(static_cast<size_t>(num_q_heads_) * kFlashSplits * 128 * sizeof(float));
         d_flash_m_ = alloc_gpu(static_cast<size_t>(num_q_heads_) * kFlashSplits * sizeof(float));
@@ -683,6 +704,8 @@ public:
         stats_.backend_name = std::string("cuda_sm89 (") + dev_name + ")";
         stats_.kernel_info = std::string("sm89_NVRTC13_ExactFP32LUT")
                            + (exact_k4_fwht_ ? "_K4_8xFWHT16" : "_MS8D")
+                           + (opts_.prefill_mode == "lut" ? "_LUTPrefill" : "_WMMAPrefill")
+                           + (use_kvhist20_ ? "_SplitSKVHist" : "")
                            + (graph_exec_greedy_ ? "_CUDAGraph" : "_Stream");
     }
 
@@ -705,9 +728,9 @@ public:
 
     void prefill(const std::vector<int32_t>& tokens, std::vector<float>& out_logits) override {
         if (tokens.empty()) throw std::runtime_error("Empty prompt");
-        if (!use_kvhist20_ && tokens.size() >= 4) {
-            prefill_batched_fp16(tokens);
-            // Run lm_head on the last token's hidden state (already copied into d_h_!)
+        if (tokens.size() >= 4) {
+            prefill_batched(tokens);
+            // Run lm_head on the last token's hidden state (already normed into d_norm_!)
             launch_lm_head(true);
             out_logits.resize(vocab_size_);
             cu_check(cu_.cuMemcpyDtoHAsync_v2(out_logits.data(), d_logits_, sizeof(float) * vocab_size_, stream_), "D2H logits");
@@ -728,8 +751,8 @@ public:
     int32_t prefill_greedy(const std::vector<int32_t>& tokens) override {
         if (tokens.empty()) throw std::runtime_error("Empty prompt");
         int32_t next_tok = 0;
-        if (!use_kvhist20_ && tokens.size() >= 4) {
-            prefill_batched_fp16(tokens);
+        if (tokens.size() >= 4) {
+            prefill_batched(tokens);
             launch_lm_head(false);
             cu_check(cu_.cuMemcpyDtoHAsync_v2(&next_tok, d_out_token_, sizeof(int), stream_), "D2H tok");
             cu_check(cu_.cuStreamSynchronize(stream_), "sync prefill_greedy");
@@ -807,7 +830,7 @@ public:
         std::vector<int32_t> toks(seed_n);
         for (int i = 0; i < seed_n; ++i) toks[i] = (151644 + i) % vocab_size_;
         if (!use_kvhist20_) {
-            prefill_batched_fp16(toks);
+            prefill_batched(toks);
             if (target_len > seed_n) {
                 for (int l = 0; l < num_layers_; ++l) {
                     CUdeviceptr kl = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
@@ -869,6 +892,8 @@ public:
 
 private:
     static constexpr int kFlashSplits = 16;
+    static constexpr int kPrefillChunkWmma = 128;
+    static constexpr int kPrefillChunkLut = 32;
 
     CUdeviceptr alloc_gpu(size_t bytes) {
         CUdeviceptr p = 0;
@@ -1003,7 +1028,30 @@ private:
         }
     }
 
+    bool should_use_wmma(int BT) const {
+        if (opts_.prefill_mode == "lut") return false;
+        if (opts_.prefill_mode == "wmma") return true;
+        return BT >= 32;
+    }
+
     void launch_gemm_batch(const GpuPackedProj& proj, CUdeviceptr d_x, CUdeviceptr d_out, int BT, int add_to_out) {
+        if (should_use_wmma(BT)) {
+            int n_grp = proj.n_grp;
+            void* ca[] = {&d_x, &d_x_f16_, &d_x_sc_, &BT, &n_grp};
+            cu_check(cu_.cuLaunchKernel(fn_f32_to_fp16_gscale_, n_grp, BT, 1, 128, 1, 1, 0, stream_, ca, nullptr), "f32_to_fp16_gscale");
+
+            int grid_m = (proj.M + 63) / 64;
+            int grid_t = (BT + 127) / 128;
+            CUdeviceptr codes_p = proj.d_codes;
+            CUdeviceptr scales_p = proj.d_scales;
+            CUdeviceptr bias_p = proj.d_bias;
+            int M = proj.M, ms = proj.m_stages;
+            void* args[] = {&codes_p, &scales_p, &d_shared_cb_, &d_shared_gammas_,
+                            &d_x_f16_, &d_x_sc_, &bias_p, &d_out, &BT, &M, &n_grp, &ms, &add_to_out};
+            CUfunction fn = (proj.d_block == 8) ? fn_gemm_ms8d_wmma_ : fn_gemm_k4_wmma_;
+            cu_check(cu_.cuLaunchKernel(fn, grid_m, grid_t, 1, 256, 1, 1, 0, stream_, args, nullptr), "gemm_wmma");
+            return;
+        }
         launch_build_lut(d_x, BT, proj.K);
         int grid_m = (proj.M + 127) / 128;
         int grid_t = (BT + 3) / 4;
@@ -1112,10 +1160,17 @@ private:
                 cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_single_, num_q_heads_ + num_kv_heads_, 1, 1,
                                             128, 1, 1, 0, stream_, rka, nullptr), "rope_kvhist");
 
-                void* dka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
-                               &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_kvhist_scores_, &d_attn_out_,
-                               &d_pos_, &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
-                cu_check(cu_.cuLaunchKernel(fn_kvhist_decode_, num_q_heads_, 1, 1, 128, 1, 1, 0, stream_, dka, nullptr), "kvhist_decode");
+                int nsp = kFlashSplits;
+                void* dka[] = {&d_qkv_, &kb_l, &d_rope_cos_T_, &d_rope_sin_T_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                               &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l,
+                               &d_flash_o_, &d_flash_m_, &d_flash_l_,
+                               &d_pos_, &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_, &nsp};
+                cu_check(cu_.cuLaunchKernel(fn_kvhist_flash_split_, num_q_heads_, nsp, 1,
+                                            128, 1, 1, 0, stream_, dka, nullptr), "kvhist_flash_split");
+
+                void* fa2[] = {&d_flash_o_, &d_flash_m_, &d_flash_l_, &d_attn_out_, &nsp};
+                cu_check(cu_.cuLaunchKernel(fn_flash_reduce_, num_q_heads_, 1, 1,
+                                            128, 1, 1, 0, stream_, fa2, nullptr), "kvhist_flash_reduce");
             }
 
             // 4. O proj + residual add
@@ -1172,11 +1227,11 @@ private:
         }
     }
 
-    // High-throughput batched prefill (chunks of BT=16 tokens reusing 1 DRAM weight read!)
-    void prefill_batched_fp16(const std::vector<int32_t>& tokens) {
+    // High-throughput batched prefill for BOTH fp16 AND kvhist20 (chunks of BT=128 WMMA or BT=16 LUT!)
+    void prefill_batched(const std::vector<int32_t>& tokens) {
         const int total = static_cast<int>(tokens.size());
         if (cur_pos_ + total > max_ctx_) throw std::runtime_error("Prefill exceeds max_context");
-        const int BT_max = 16;
+        const int BT_max = (opts_.prefill_mode == "lut") ? 16 : kPrefillChunkWmma;
         float eps = hdr_.rms_norm_eps;
         int n_fwht_blk = inter_size_ / mlp_fwht_block_;
 
@@ -1201,16 +1256,38 @@ private:
 
                 launch_gemm_batch(ly.qkv, d_norm_, d_qkv_, BT, 0);
 
-                CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &pos0, &BT,
-                              &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
-                cu_check(cu_.cuLaunchKernel(fn_rope_kv_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
-                                            head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_batch");
+                if (!use_kvhist20_) {
+                    CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
+                    CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
+                    void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &pos0, &BT,
+                                  &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
+                    cu_check(cu_.cuLaunchKernel(fn_rope_kv_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
+                                                head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_batch");
 
-                void* pa[] = {&d_qkv_, &kc_l, &vc_l, &d_attn_out_, &pos0, &BT,
-                              &num_q_heads_, &num_kv_heads_, &max_ctx_};
-                cu_check(cu_.cuLaunchKernel(fn_prefill_fp16_, num_q_heads_, BT, 1, 128, 1, 1, 0, stream_, pa, nullptr), "prefill_fp16");
+                    void* pa[] = {&d_qkv_, &kc_l, &vc_l, &d_attn_out_, &pos0, &BT,
+                                  &num_q_heads_, &num_kv_heads_, &max_ctx_};
+                    cu_check(cu_.cuLaunchKernel(fn_prefill_fp16_, num_q_heads_, BT, 1, 128, 1, 1, 0, stream_, pa, nullptr), "prefill_fp16");
+                } else {
+                    CUdeviceptr ks_l = d_k_sink_ + static_cast<size_t>(l) * kv_sink_layer_elems_ * sizeof(uint16_t);
+                    CUdeviceptr vs_l = d_v_sink_ + static_cast<size_t>(l) * kv_sink_layer_elems_ * sizeof(uint16_t);
+                    CUdeviceptr kc_l = d_k_codes_ + static_cast<size_t>(l) * kv_code_layer_elems_;
+                    CUdeviceptr vc_l = d_v_codes_ + static_cast<size_t>(l) * kv_code_layer_elems_;
+                    CUdeviceptr ksc_l = d_k_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
+                    CUdeviceptr vsc_l = d_v_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
+                    CUdeviceptr kb_l = ly.d_k_bias;
+
+                    void* rka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                                   &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &pos0, &BT,
+                                   &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
+                    cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
+                                                128, 1, 1, 0, stream_, rka, nullptr), "rope_kvhist_batch");
+
+                    void* pka[] = {&d_qkv_, &kb_l, &d_rope_cos_T_, &d_rope_sin_T_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                                   &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_attn_out_, &pos0, &BT,
+                                   &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
+                    cu_check(cu_.cuLaunchKernel(fn_prefill_kvhist_, num_q_heads_, BT, 1,
+                                                128, 1, 1, 0, stream_, pka, nullptr), "prefill_kvhist");
+                }
 
                 launch_gemm_batch(ly.o_proj, d_attn_out_, d_h_, BT, 1);
 
@@ -1275,6 +1352,9 @@ private:
     CUfunction fn_reduce_splitk_ = nullptr;
     CUfunction fn_gemm_ms8d_batch_ = nullptr;
     CUfunction fn_gemm_k4_batch_ = nullptr;
+    CUfunction fn_f32_to_fp16_gscale_ = nullptr;
+    CUfunction fn_gemm_ms8d_wmma_ = nullptr;
+    CUfunction fn_gemm_k4_wmma_ = nullptr;
     CUfunction fn_swiglu_fwht_ = nullptr;
     CUfunction fn_signs_fwht_only_ = nullptr;
     CUfunction fn_rope_kv_single_ = nullptr;
@@ -1283,7 +1363,9 @@ private:
     CUfunction fn_flash_reduce_ = nullptr;
     CUfunction fn_prefill_fp16_ = nullptr;
     CUfunction fn_rope_kvhist_single_ = nullptr;
-    CUfunction fn_kvhist_decode_ = nullptr;
+    CUfunction fn_rope_kvhist_batch_ = nullptr;
+    CUfunction fn_kvhist_flash_split_ = nullptr;
+    CUfunction fn_prefill_kvhist_ = nullptr;
     CUfunction fn_lm_head_bf16_ = nullptr;
     CUfunction fn_argmax_s1_ = nullptr;
     CUfunction fn_argmax_s2_ = nullptr;
@@ -1306,6 +1388,8 @@ private:
     CUdeviceptr d_lm_head_bf16_ = 0;
     CUdeviceptr d_rope_cos_ = 0;
     CUdeviceptr d_rope_sin_ = 0;
+    CUdeviceptr d_rope_cos_T_ = 0;
+    CUdeviceptr d_rope_sin_T_ = 0;
 
     std::vector<GpuLayer> layers_;
 
@@ -1326,7 +1410,6 @@ private:
     CUdeviceptr d_v_codes_ = 0;
     CUdeviceptr d_k_scales_ = 0;
     CUdeviceptr d_v_scales_ = 0;
-    CUdeviceptr d_kvhist_scores_ = 0;
 
     // MIPS buffers
     int mips_rank_ = 32;
@@ -1352,6 +1435,8 @@ private:
     CUdeviceptr d_attn_out_ = 0;
     CUdeviceptr d_gate_up_ = 0;
     CUdeviceptr d_mlp_mid_ = 0;
+    CUdeviceptr d_x_f16_ = 0;
+    CUdeviceptr d_x_sc_ = 0;
     CUdeviceptr d_lut_ = 0;
     CUdeviceptr d_splitk_buf_ = 0;
     CUdeviceptr d_flash_o_ = 0;

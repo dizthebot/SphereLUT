@@ -27,38 +27,19 @@ from lattice_llm.quantizers import load_or_train_multishell
 from lattice_llm.streaming_7b import fast_kronecker_hadamard
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_EXE_SUFFIX = ".exe" if os.name == "nt" else ""
-
-
-def _resolve_runtime_bin(name: str, env_key: str) -> Path:
-    if env_p := os.environ.get(env_key):
-        return Path(env_p)
-    for base in (REPO_ROOT / "runtime" / "build", REPO_ROOT / "build", REPO_ROOT / "build" / "Release"):
-        cand = base / f"{name}{_EXE_SUFFIX}"
-        if cand.is_file():
-            return cand
-    return REPO_ROOT / "runtime" / "build" / f"{name}{_EXE_SUFFIX}"
-
-
-CLI_EXE = _resolve_runtime_bin("spherelut-cli", "SPHERELUT_CLI_BIN")
-BENCH_EXE = _resolve_runtime_bin("spherelut-bench", "SPHERELUT_BENCH_BIN")
+CLI_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-cli.exe"
+BENCH_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-bench.exe"
 EXPORTER_PY = REPO_ROOT / "scripts" / "export_slm_checkpoint.py"
 
 
-def _bare_env() -> dict[str, str]:
-    """Strict zero-Python environment proving zero runtime Python/venv dependency."""
-    if os.name == "nt":
-        return {
-            "PATH": r"C:\Windows\System32;C:\Windows",
-            "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
-            "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""),
-            "TEMP": os.environ.get("TEMP", r"C:\Windows\Temp"),
-            "TMP": os.environ.get("TMP", r"C:\Windows\Temp"),
-        }
+def _bare_windows_env() -> dict[str, str]:
+    """Strict zero-Python Windows environment proving zero runtime Python/venv dependency."""
     return {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "HOME": os.environ.get("HOME", "/tmp"),
-        "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+        "PATH": r"C:\Windows\System32;C:\Windows",
+        "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+        "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""),
+        "TEMP": os.environ.get("TEMP", r"C:\Windows\Temp"),
+        "TMP": os.environ.get("TMP", r"C:\Windows\Temp"),
     }
 
 
@@ -69,7 +50,7 @@ def _run_bare(exe: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=_bare_env(),
+        env=_bare_windows_env(),
         check=False,
     )
 
@@ -289,13 +270,10 @@ def _export_slm(ckpt_dir: Path, slm_path: Path, *, with_mips: bool = True, with_
 
 def test_binaries_present_and_nvrtc_compile_only_bare_env() -> None:
     """Verify compiled standalone C++20 executables exist and NVRTC sm_89 compiles with zero Python & zero GPU alloc."""
-    assert CLI_EXE.is_file(), f"Missing {CLI_EXE}; build with runtime/build_runtime.ps1 or cmake --build build"
-    assert BENCH_EXE.is_file(), f"Missing {BENCH_EXE}; build with runtime/build_runtime.ps1 or cmake --build build"
+    assert CLI_EXE.is_file(), f"Missing {CLI_EXE}; run runtime/build_runtime.ps1"
+    assert BENCH_EXE.is_file(), f"Missing {BENCH_EXE}; run runtime/build_runtime.ps1"
 
     proc = _run_bare(CLI_EXE, ["--compile-only"])
-    if proc.returncode != 0 and os.name != "nt" and os.environ.get("SPHERELUT_REQUIRE_NVRTC", "0") != "1":
-        if "libnvrtc" in proc.stderr.lower():
-            pytest.skip("libnvrtc.so not installed on CPU-only POSIX runner")
     assert proc.returncode == 0, f"--compile-only failed in bare env:\n{proc.stderr}\n{proc.stdout}"
     data = json.loads(proc.stdout)
     assert data["status"] == "ok"
@@ -583,3 +561,248 @@ def test_real_3b_layer0_parity_if_exported() -> None:
             y_got = np.frombuffer(yb.read_bytes(), dtype="<f4").copy()
             cos = float(F.cosine_similarity(torch.from_numpy(y_got), torch.from_numpy(y_ref), dim=0).item())
             assert cos >= 0.99999, f"Layer0 {pshort} cosine={cos} < 0.99999"
+
+
+def test_v110_bpe_tokenizer_exact_parity() -> None:
+    """Verify zero-dependency C++20 BPE tokenizer matches HF Qwen2.5 AutoTokenizer 100% on edge cases."""
+    from huggingface_hub import snapshot_download
+    from transformers import AutoTokenizer
+
+    try:
+        snap = Path(snapshot_download("Qwen/Qwen2.5-7B", local_files_only=True))
+    except Exception:
+        pytest.skip("Qwen/Qwen2.5-7B snapshot not cached locally")
+    tok_json = snap / "tokenizer.json"
+    if not tok_json.is_file():
+        pytest.skip("tokenizer.json not found in local snapshot")
+
+    hf_tok = AutoTokenizer.from_pretrained(str(snap), local_files_only=True)
+    assert hf_tok is not None
+    cases = [
+        "",
+        "Hello, world!",
+        "I'm sure we'll see what's inside; don't you've they're he'd SHE'S CAN'T!",
+        "Numbers: 0 1 42 2026 3.14159 -1.5e-8 0xDEADBEEF",
+        "<|im_start|>system\nYou are helpful.<|im_end|>\n<|im_start|>user\nK(4)?<|im_end|>\n<|im_start|>assistant\n",
+        "   \n\n   hello   \n  world  \r\n\r\n  ",
+        "Unicode: café naïve Αθήνα Москва 東京 中文 🚀🔥⚡",
+        "def f(x: int) -> int:\n    return x * 2  # a != b && c <= 10\n",
+    ]
+    payload = "\n".join(json.dumps(c, ensure_ascii=False) for c in cases) + "\n"
+    proc = subprocess.run(
+        [str(CLI_EXE), "--tokenize-stdin", "--tokenizer", str(tok_json)],
+        input=payload,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=_bare_windows_env(),
+        check=False,
+    )
+    assert proc.returncode == 0, f"Tokenizer failed:\n{proc.stderr}"
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == len(cases)
+    for text, ln in zip(cases, lines, strict=True):
+        got = json.loads(ln)
+        assert got["ids"] == hf_tok.encode(text, add_special_tokens=False), f"ID mismatch on {text!r}"
+        assert got["decoded"] == text, f"Decode mismatch on {text!r}"
+
+
+@pytest.mark.skipif(
+    os.environ.get("SPHERELUT_TEST_CUDA", "0") != "1",
+    reason="CUDA device test gated behind SPHERELUT_TEST_CUDA=1",
+)
+@pytest.mark.parametrize(("codebook_kind", "m_stages"), [("ms8d", 2), ("k4", 4)])
+def test_v110_wmma_prefill_and_splits_kvhist20_cuda(
+    tmp_path: Path, codebook_kind: str, m_stages: int
+) -> None:
+    """Verify v1.1.0 sm_89 WMMA prefill (BT=145=128+17) and Split-S FlashDecoding kvhist20 parity."""
+    ckpt_dir, _ = _build_synthetic_checkpoint(
+        tmp_path / "ckpt",
+        codebook_kind=codebook_kind,
+        m_stages=m_stages,
+        seed=1100 + m_stages + (0 if codebook_kind == "ms8d" else 33),
+    )
+    slm_path = tmp_path / f"v110_{codebook_kind}_{m_stages}st.slm"
+    _export_slm(ckpt_dir, slm_path, with_mips=True, with_kvhist=True)
+
+    prompt145 = ",".join(str((i * 13 + 7) % 250) for i in range(145))
+    out: dict[str, tuple[dict[str, Any], np.ndarray]] = {}
+    for mode in ("lut", "wmma"):
+        lbin = tmp_path / f"logits_{mode}.bin"
+        proc = _run_bare(
+            CLI_EXE,
+            [
+                "--model",
+                str(slm_path),
+                "--backend",
+                "cuda",
+                "--kv-mode",
+                "fp16",
+                "--head-mode",
+                "fp16",
+                "--prefill-mode",
+                mode,
+                "--max-context",
+                "512",
+                "--prompt-ids",
+                prompt145,
+                "--n-predict",
+                "32",
+                "--dump-logits",
+                str(lbin),
+            ],
+        )
+        assert proc.returncode == 0, f"WMMA/LUT {mode} failed: {proc.stderr}"
+        out[mode] = (json.loads(proc.stdout), np.frombuffer(lbin.read_bytes(), dtype="<f4").copy())
+
+    l0 = out["lut"][1].astype(np.float64)
+    l1 = out["wmma"][1].astype(np.float64)
+    cos = float(np.dot(l0, l1) / (np.linalg.norm(l0) * np.linalg.norm(l1)))
+    assert cos >= 0.99999, f"WMMA vs LUT cos={cos}"
+    assert out["lut"][0]["generated_ids"] == out["wmma"][0]["generated_ids"]
+
+    # Split-S kvhist20 CUDA vs CPU FP32 across sink boundary + multi-chunk prefill
+    for plen in (4, 5, 145):
+        pr = ",".join(str((i * 13 + 7) % 250) for i in range(plen))
+        kv_out: dict[str, tuple[dict[str, Any], np.ndarray]] = {}
+        for backend in ("cpu", "cuda"):
+            lbin = tmp_path / f"kv_{plen}_{backend}.bin"
+            args = [
+                "--model",
+                str(slm_path),
+                "--backend",
+                backend,
+                "--kv-mode",
+                "kvhist20",
+                "--head-mode",
+                "fp16",
+                "--max-context",
+                "512",
+                "--prompt-ids",
+                pr,
+                "--n-predict",
+                "24",
+                "--dump-logits",
+                str(lbin),
+            ]
+            if backend == "cpu":
+                args += ["--lut-mode", "fp32", "--threads", "4"]
+            p = _run_bare(CLI_EXE, args)
+            assert p.returncode == 0, f"kvhist20 {backend} plen={plen} failed: {p.stderr}"
+            kv_out[backend] = (json.loads(p.stdout), np.frombuffer(lbin.read_bytes(), dtype="<f4").copy())
+        kc0 = kv_out["cpu"][1].astype(np.float64)
+        kc1 = kv_out["cuda"][1].astype(np.float64)
+        assert np.all(np.isfinite(kc1))
+        kcos = float(np.dot(kc0, kc1) / (np.linalg.norm(kc0) * np.linalg.norm(kc1)))
+        min_cos = 0.99999 if plen <= 5 else 0.9995
+        assert kcos >= min_cos, f"kvhist20 plen={plen} cos={kcos} < {min_cos}"
+        assert kv_out["cpu"][0]["generated_ids"] == kv_out["cuda"][0]["generated_ids"]
+
+
+def test_v110_openai_http_server_smoke(tmp_path: Path) -> None:
+    """Verify loopback OpenAI-compatible HTTP server (/health, /v1/models, /v1/completions, SSE /v1/chat/completions)."""
+    import socket
+    import time
+    import urllib.request
+
+    ckpt_dir, _ = _build_synthetic_checkpoint(tmp_path / "ckpt", codebook_kind="k4", m_stages=4, seed=1111)
+    slm_path = tmp_path / "tiny_srv.slm"
+    _export_slm(ckpt_dir, slm_path, with_mips=False, with_kvhist=False)
+
+    # Build a minimal valid byte-level BPE tokenizer.json matching vocab_size=256
+    vocab: dict[str, int] = {}
+    direct = set(range(33, 127)) | set(range(161, 173)) | set(range(174, 256))
+    extra = 256
+    for b in range(256):
+        cp = b if b in direct else extra
+        if b not in direct:
+            extra += 1
+        vocab[chr(cp)] = b
+    tok_path = tmp_path / "tokenizer.json"
+    tok_path.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "added_tokens": [],
+                "model": {"type": "BPE", "vocab": vocab, "merges": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    srv = subprocess.Popen(
+        [
+            str(CLI_EXE),
+            "--model",
+            str(slm_path),
+            "--backend",
+            "cpu",
+            "--threads",
+            "2",
+            "--tokenizer",
+            str(tok_path),
+            "--serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--max-context",
+            "256",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env=_bare_windows_env(),
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ready = False
+        for _ in range(40):
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/health", timeout=1) as r:
+                    assert json.loads(r.read().decode("utf-8"))["status"] == "ok"
+                    ready = True
+                    break
+            except Exception:
+                time.sleep(0.1)
+        assert ready, f"Server failed to start: {srv.stderr.read() if srv.stderr else ''}"
+
+        with opener.open(f"http://127.0.0.1:{port}/v1/models", timeout=5) as r:
+            assert json.loads(r.read().decode("utf-8"))["object"] == "list"
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/completions",
+            data=json.dumps({"prompt": "Hello", "max_tokens": 6, "temperature": 0.0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req, timeout=15) as r:
+            resp = json.loads(r.read().decode("utf-8"))
+            assert resp["usage"]["completion_tokens"] == 6
+
+        req2 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "messages": [{"role": "user", "content": "Hi"}],
+                    "max_tokens": 5,
+                    "temperature": 0.8,
+                    "seed": 7,
+                    "stream": True,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req2, timeout=15) as r:
+            chunks = [ln for ln in r.read().decode("utf-8").splitlines() if ln.startswith("data: ")]
+            assert chunks[-1] == "data: [DONE]"
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except Exception:
+            srv.kill()

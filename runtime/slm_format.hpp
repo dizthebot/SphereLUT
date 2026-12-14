@@ -24,11 +24,21 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#if defined(_M_X64) || defined(_M_IX86)
+#include <immintrin.h>
+#include <intrin.h>
+#define SPHERELUT_X86_SHANI_DISPATCH 1
+#endif
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#include <immintrin.h>
+#define SPHERELUT_X86_SHANI_DISPATCH 1
+#endif
 #endif
 
 namespace slm {
@@ -144,10 +154,22 @@ public:
                 buflen_ = 0;
             }
         }
-        while (i + 64 <= len) {
-            compress(data + i);
-            bitlen_ += 512;
-            i += 64;
+        if (i + 64 <= len) {
+            size_t n_blocks = (len - i) >> 6;
+#ifdef SPHERELUT_X86_SHANI_DISPATCH
+            if (has_shani()) {
+                compress_shani(data + i, n_blocks);
+                bitlen_ += uint64_t(n_blocks) * 512u;
+                i += n_blocks * 64u;
+            } else
+#endif
+            {
+                for (size_t b = 0; b < n_blocks; ++b) {
+                    compress(data + i);
+                    bitlen_ += 512;
+                    i += 64;
+                }
+            }
         }
         if (i < len) {
             buflen_ = len - i;
@@ -191,17 +213,138 @@ public:
 private:
     static inline uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
 
+    static inline constexpr uint32_t kK[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+
+#ifdef SPHERELUT_X86_SHANI_DISPATCH
+    static bool has_shani() {
+        static const bool supported = []() -> bool {
+#ifdef _MSC_VER
+            int r0[4]{}, r1[4]{}, r7[4]{};
+            __cpuid(r0, 0);
+            if (r0[0] < 7) return false;
+            __cpuid(r1, 1);
+            __cpuidex(r7, 7, 0);
+            bool ssse3 = (r1[2] & (1 << 9)) != 0;
+            bool sse41 = (r1[2] & (1 << 19)) != 0;
+            bool sha = (r7[1] & (1 << 29)) != 0;
+            return ssse3 && sse41 && sha;
+#else
+            unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+            if (__get_cpuid_max(0, nullptr) < 7) return false;
+            __cpuid(1, eax, ebx, ecx, edx);
+            bool ssse3 = (ecx & (1u << 9)) != 0;
+            bool sse41 = (ecx & (1u << 19)) != 0;
+            __cpuid_count(7, 0, eax, ebx, ecx, edx);
+            bool sha = (ebx & (1u << 29)) != 0;
+            return ssse3 && sse41 && sha;
+#endif
+        }();
+        return supported;
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((target("sha,sse4.1")))
+#endif
+    void compress_shani(const uint8_t* data, size_t n_blocks) {
+        const __m128i shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+        __m128i tmp = _mm_shuffle_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(&h_[0])), 0xB1);
+        __m128i state1 = _mm_shuffle_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(&h_[4])), 0x1B);
+        __m128i state0 = _mm_alignr_epi8(tmp, state1, 8);
+        state1 = _mm_blend_epi16(state1, tmp, 0xF0);
+
+        for (size_t blk_i = 0; blk_i < n_blocks; ++blk_i) {
+            const uint8_t* blk = data + blk_i * 64u;
+            __m128i abef_save = state0;
+            __m128i cdgh_save = state1;
+
+            // Rounds 0..3
+            __m128i msg0 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 0)), shuf_mask);
+            __m128i msg = _mm_add_epi32(msg0, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&kK[0])));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+
+            // Rounds 4..7
+            __m128i msg1 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 16)), shuf_mask);
+            msg = _mm_add_epi32(msg1, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&kK[4])));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+            // Rounds 8..11
+            __m128i msg2 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 32)), shuf_mask);
+            msg = _mm_add_epi32(msg2, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&kK[8])));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+            // Rounds 12..15
+            __m128i msg3 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(blk + 48)), shuf_mask);
+            msg = _mm_add_epi32(msg3, _mm_loadu_si128(reinterpret_cast<const __m128i*>(&kK[12])));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg3, msg2, 4);
+            msg0 = _mm_add_epi32(msg0, tmp);
+            msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+            // Rounds 16..63 (unrolled directly so GCC/Clang target("sha,sse4.1") applies to all intrinsics!)
+#define SPHERELUT_SHA256_STEP4(MCUR, MNEXT, MPREV1, KOFF, DO_MSG1, DO_MSG2) \
+            do { \
+                msg = _mm_add_epi32((MCUR), _mm_loadu_si128(reinterpret_cast<const __m128i*>(&kK[(KOFF)]))); \
+                state1 = _mm_sha256rnds2_epu32(state1, state0, msg); \
+                if (DO_MSG2) { \
+                    tmp = _mm_alignr_epi8((MCUR), (MPREV1), 4); \
+                    (MNEXT) = _mm_add_epi32((MNEXT), tmp); \
+                    (MNEXT) = _mm_sha256msg2_epu32((MNEXT), (MCUR)); \
+                } \
+                msg = _mm_shuffle_epi32(msg, 0x0E); \
+                state0 = _mm_sha256rnds2_epu32(state0, state1, msg); \
+                if (DO_MSG1) { \
+                    (MPREV1) = _mm_sha256msg1_epu32((MPREV1), (MCUR)); \
+                } \
+            } while (0)
+
+            SPHERELUT_SHA256_STEP4(msg0, msg1, msg3, 16, true,  true);
+            SPHERELUT_SHA256_STEP4(msg1, msg2, msg0, 20, true,  true);
+            SPHERELUT_SHA256_STEP4(msg2, msg3, msg1, 24, true,  true);
+            SPHERELUT_SHA256_STEP4(msg3, msg0, msg2, 28, true,  true);
+            SPHERELUT_SHA256_STEP4(msg0, msg1, msg3, 32, true,  true);
+            SPHERELUT_SHA256_STEP4(msg1, msg2, msg0, 36, true,  true);
+            SPHERELUT_SHA256_STEP4(msg2, msg3, msg1, 40, true,  true);
+            SPHERELUT_SHA256_STEP4(msg3, msg0, msg2, 44, true,  true);
+            SPHERELUT_SHA256_STEP4(msg0, msg1, msg3, 48, true,  true);
+            SPHERELUT_SHA256_STEP4(msg1, msg2, msg0, 52, false, true);
+            SPHERELUT_SHA256_STEP4(msg2, msg3, msg1, 56, false, true);
+            SPHERELUT_SHA256_STEP4(msg3, msg0, msg2, 60, false, false);
+#undef SPHERELUT_SHA256_STEP4
+
+            state0 = _mm_add_epi32(state0, abef_save);
+            state1 = _mm_add_epi32(state1, cdgh_save);
+        }
+
+        tmp = _mm_shuffle_epi32(state0, 0x1B);
+        state1 = _mm_shuffle_epi32(state1, 0xB1);
+        state0 = _mm_blend_epi16(tmp, state1, 0xF0);
+        state1 = _mm_alignr_epi8(state1, tmp, 8);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(&h_[0]), state0);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(&h_[4]), state1);
+    }
+#endif
+
     void compress(const uint8_t blk[64]) {
-        static constexpr uint32_t kK[64] = {
-            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-            0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-            0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-            0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-            0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-            0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-            0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-            0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
-        };
         uint32_t w[64];
         for (int i = 0; i < 16; ++i) {
             w[i] = (uint32_t(blk[i * 4 + 0]) << 24) |

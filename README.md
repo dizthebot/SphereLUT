@@ -5,9 +5,8 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Release v1.0.0"></a>
-  <a href="https://doi.org/10.5281/zenodo.25168961"><img src="https://img.shields.io/badge/v1.0.0_DOI-10.5281%2Fzenodo.25168961-01AD57?style=flat-square" alt="Zenodo v1.0.0 DOI"></a>
-  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Release v1.1.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-01AD57?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
   <a href="https://jordanendres.com/papers/spherelut.pdf"><img src="https://img.shields.io/badge/Preprint_PDF-8_Pages-0F9D58?style=flat-square" alt="8-Page Preprint PDF"></a>
@@ -74,7 +73,7 @@ All measurements are quiescent medians of 5 repeats (`--tg 128 --pp 512`) on RTX
 
 ### 1. Download Prebuilt Binaries (Recommended) or Build from Source
 
-Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 8-page PDF preprint are attached directly to the [**`v1.0.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0).
+Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 8-page PDF preprint are attached directly to the [**`v1.1.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0).
 
 Or build from source (**Linux / macOS** CMake — portable C++20 scalar by default, or AVX-512 with `-DSPHERELUT_NATIVE=ON` / `-DSPHERELUT_AVX512=ON`):
 
@@ -93,20 +92,28 @@ runtime\build\spherelut-cli.exe --compile-only
 
 ### 2. Run a Pre-Quantized `.slm` Checkpoint
 
-Pre-quantized Stage 5.2 QAT `.slm` binaries (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B` & `3B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`jdendres93/SphereLUT-Qwen2.5`](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5).
+Pre-quantized Stage 5.2 QAT `.slm` binaries + `tokenizer.json` (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B` & `3B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`jdendres93/SphereLUT-Qwen2.5`](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5).
 
 ```bash
-# Zero-Python inference directly from token IDs (with mandatory SHA-256 check):
+# Zero-Python streaming text generation (built-in Qwen2.5 BPE tokenizer auto-discovers tokenizer.json):
+./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
+  --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
+  --prompt "The Nordstrom-Robinson code K(4) decomposes into" --n-predict 128
+
+# Interactive multi-turn ChatML REPL (persistent KV cache):
+./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
+  --backend cuda --head-mode mips10 --chat
+
+# Local loopback OpenAI-compatible HTTP server (GET /v1/models, POST /v1/chat/completions + SSE):
+./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
+  --backend cuda --head-mode mips10 --serve --host 127.0.0.1 --port 8080
+
+# Exact token-ID JSON parity mode (backward compatible with v1.0.0):
 ./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
   --prompt-ids 151644,8948,198,2610 --n-predict 128
 
-# Or pass a text prompt via the thin tokenizer wrapper:
-python3 scripts/run_prompt.py --model qwen25_7b_k4_4st_2.06b_qat.slm \
-  --tokenizer Qwen/Qwen2.5-7B --backend cuda \
-  --prompt "The Nordstrom-Robinson code K(4) decomposes into"
-
-# Run the built-in benchmark suite:
+# Run the built-in benchmark suite (WMMA Tensor-Core prefill for BT >= 32 + Split-S kvhist20):
 ./build/spherelut-bench --model qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --kv-mode fp16 --head-mode mips10 \
   --contexts 128,1024,4096,16384 --tg 128 --pp 512 --repeats 5
@@ -130,11 +137,15 @@ pytest -q
 
 ---
 
-## Honest Architectural Trade-Offs (v1.0.0)
+## What's New in v1.1.0 & Remaining Trade-Offs
 
-1. **Prompt Prefill (`pp512`)**: v1.0.0 evaluates batched prefill (`BT=16`) strictly via LUTs (`407–585 tok/s` 7B GPU, `69–114 tok/s` 7B CPU) without Tensor-Core FP16 dequant+GEMM (`llama.cpp` hits `5,359–7,304 tok/s` GPU via cuBLAS). A fused WMMA/cuBLAS prefill path for `BT >= 16` is planned for `v1.1.0`.
-2. **Long-Context GPU `kvhist20` Speed**: `kvhist20` shrinks 16K KV cache **7.51×** (`906.5 -> 120.6 MiB` on 7B; `582.8 -> 77.5 MiB` on 3B) with exact analytical `RoPE(k_bias, s)` separation (preventing Layer-27 `k_proj.bias = 414.0` perplexity blowup), but currently launches 1 CTA/head serially over `S` (`35.9–40.1 tok/s` at `S=4096` vs `193.3–232.6 tok/s` on Split-S FP16). Split-S FlashDecoding for `kvhist20` is planned for `v1.1.0`.
-3. **`.slm` v1 Disk Footprint vs Active Memory**: `.slm` v1 stores BF16 `embed_tokens` + `lm_head` (`2.04 GiB` on 7B) alongside the `1.19–1.95 GiB` packed body and `70.4 MiB` `OptLR32` index (`3.29–4.43 GiB` on disk). With `--head-mode mips10`, CPU only touches the `70.4 MiB` index + top-512 rows (`1.76–2.90 GiB` active 7B RAM, `0.785 GiB` on 3B with `kvhist20`).
+- **Fused `sm_89` Tensor-Core WMMA Prefill (`--prefill-mode auto|wmma|lut`, `BT >= 32`):** Replaces LUT-only prefill with spill-free 256-thread `BM=64, BN=128` on-the-fly `LDS.128 + fma.rn.f16x2` dequantization into `mma.sync.aligned.m16n8k16` (**`4.09×–5.74×`** paired `pp512` speedup: **`2,127–2,315 tok/s`** on 7B, **`3,259 tok/s`** on 3B, zero cuBLAS; `cos = 0.99999976` and `128/128` greedy parity on 7B `4x K(4)` at `BT=145`; `100%` `.slm` v1 compatible). Full 5-checkpoint table in [`docs/v1.1.0_release_notes.md`](docs/v1.1.0_release_notes.md) and [`results/stage5/runtime/v110_quiescent_summary.md`](results/stage5/runtime/v110_quiescent_summary.md).
+- **Split-S FlashDecoding + Batched Prefill for `kvhist20`:** 16-split online-softmax FlashDecoding exploiting exact histogram linearity + coalesced FP32 `RoPE_T` + 7× fewer encoder barriers delivers **`11.14×–18.65×`** faster `kvhist20` `pp512` (`1,608–2,893 tok/s`), **`2.68×–5.37×`** faster `4K` decode (`96.3–119.2 tok/s`), and **`4.40×–8.36×`** faster `16K` decode (`45.2–58.5 tok/s`) while keeping **7.51×** 16K KV compression (`906.5 -> 120.6 MiB` on 7B; `2.67–3.38 GiB` peak 16K VRAM on 7B, `1.53 GiB` on 3B).
+- **Zero-Dependency Built-In Qwen2.5 BPE Tokenizer, Chat REPL & Loopback OpenAI HTTP Server:** `bpe_tokenizer.hpp` (`203/203 = 100%` exact match vs `transformers.AutoTokenizer`), `sampler.hpp`, and `http_server.hpp` (`--prompt`, `--chat`, `--serve`), plus runtime-dispatched x86 SHA-NI (`2.0×–4.1×` faster verified `.slm` startup: `2.10–2.46 s` warm).
+- **Remaining Trade-Offs:**
+  1. **Multi-Thousand-Token Prefill vs cuBLAS:** Zero-SDK NVRTC WMMA cuts `pp512` to `157–241 ms`, while double-buffered cuBLAS FP16 GEMM (`llama.cpp` `5.4–7.3k tok/s`) still leads on very long prompts (`cp.async` pipelining planned for `v1.2.0`).
+  2. **`.slm` v1 Disk Footprint vs Active Memory:** `.slm` v1 retains BF16 `embed_tokens` + `lm_head` (`2.04 GiB` on 7B) alongside the `1.19–1.95 GiB` packed body (`3.29–4.05 GiB` on disk). With `--head-mode mips10`, CPU touches only the `70.4 MiB` index + top-512 rows (`2.14–2.90 GiB` active 7B RAM, `0.785 GiB` on 3B with `kvhist20`).
+  3. **Base Checkpoints (Wave 2 `-Instruct` Planned):** All 5 current HuggingFace `.slm` files are strictly base `Qwen2.5-7B`/`3B` for apples-to-apples WT2 benchmarking; a `Qwen2.5-7B-Instruct` QAT `.slm` is queued for Wave 2 (`v1.2.0`).
 
 ---
 
@@ -142,11 +153,11 @@ pytest -q
 
 | Directory | Contents | License |
 |---|---|---|
-| [`runtime/`](runtime/) | Zero-Python C++20 engine (`slm_format.hpp`, AVX-512 + scalar CPU, dynamic NVRTC `sm_89` CUDA, CLI/bench) | `MIT OR Apache-2.0` |
+| [`runtime/`](runtime/) | Zero-Python C++20 engine (`slm_format.hpp` + SHA-NI, AVX-512 + scalar CPU, dynamic NVRTC `sm_89` CUDA + WMMA + Split-S `kvhist20`, `bpe_tokenizer.hpp`, `sampler.hpp`, `http_server.hpp`, CLI/bench) | `MIT OR Apache-2.0` |
 | [`lean/`](lean/) | 11 `Init/Std`-only Lean 4.36.0 theorems (`DualBentK4Proof.lean`, `RmsRescalingProof.lean`) + 2 negative controls in `lean/neg/` | `MIT OR Apache-2.0` |
 | [`src/lattice_llm/`](src/lattice_llm/) | Codebooks, Paley/Cayley rotations, Block-LDLQ, Sparse-Logit Group STE QAT, `OptLR32` MIPS, `kvhist20` | `MIT OR Apache-2.0` |
 | [`scripts/`](scripts/) | Stage 0–5 pipelines, `.slm` exporter, 128-token parity harness, `run_prompt.py`, HuggingFace upload helper | `MIT OR Apache-2.0` |
-| [`tests/`](tests/) | 66 unit, math, QAT, streaming, and bare-env C++/CUDA runtime parity tests (`pytest`) | `MIT OR Apache-2.0` |
+| [`tests/`](tests/) | 70 unit, math, QAT, streaming, BPE/HTTP server, and bare-env C++/CUDA runtime parity tests (`pytest`) | `MIT OR Apache-2.0` |
 | [`cpu/`](cpu/), [`cuda/`](cuda/) | Stage 4 bare-metal Zen 5 AVX-512 and Cold-L2 `sm_89` silicon microbenchmarks | `MIT OR Apache-2.0` |
 | [`results/`](results/) | Trained spherical codebooks (`codebooks_trained/`, `codebooks_base/`) and raw Stage 0–5 scorecards & JSON logs | `CC0-1.0` |
 | [`paper/`](paper/) | arXiv-ready LaTeX preprint source (`paper/main.tex`) | `CC-BY-4.0` |

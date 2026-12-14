@@ -1,3 +1,6 @@
+#include "bpe_tokenizer.hpp"
+#include "http_server.hpp"
+#include "sampler.hpp"
 #include "slm_format.hpp"
 #include "spherelut_avx512_decode.hpp"
 #include "spherelut_cuda_engine.hpp"
@@ -153,12 +156,28 @@ void print_usage(const char* prog) {
         << "Usage: " << prog << " [options]\n"
         << "  --model <file.slm>          Path to .slm model binary\n"
         << "  --backend cuda|cpu          Execution backend (default: cpu)\n"
-        << "  --prompt-ids 151644,...     Comma-separated input token IDs\n"
-        << "  --n-predict <N>             Number of greedy tokens to generate (default: 16)\n"
+        << "  --tokenizer <tokenizer.json> HuggingFace tokenizer.json (auto-discovered next to --model)\n"
+        << "  --prompt <text>             UTF-8 text prompt (streams decoded tokens to stdout)\n"
+        << "  --system <text>             System prompt (enables Qwen2.5 ChatML template with --prompt/--chat)\n"
+        << "  --chat-template             Wrap --prompt in Qwen2.5 ChatML (<|im_start|>...<|im_end|>)\n"
+        << "  --chat                      Interactive multi-turn ChatML REPL (persistent KV cache)\n"
+        << "  --serve                     Run loopback OpenAI-compatible HTTP server (/v1/chat/completions)\n"
+        << "  --host <ip>                 Bind address for --serve (default: 127.0.0.1)\n"
+        << "  --port <N>                  Bind port for --serve (default: 8080)\n"
+        << "  --tokenize-only             Encode --prompt (or stdin lines with --tokenize-stdin) and exit\n"
+        << "  --prompt-ids 151644,...     Comma-separated input token IDs (JSON benchmark/parity mode)\n"
+        << "  --n-predict <N>             Number of tokens to generate (default: 16; 256 for --prompt/--chat)\n"
+        << "  --temp <float>              Sampling temperature (default: 0.0 = exact greedy)\n"
+        << "  --top-k <N>                 Top-K sampling cap (default: 40)\n"
+        << "  --top-p <float>             Top-P nucleus probability (default: 0.95)\n"
+        << "  --repeat-penalty <float>    Repetition penalty (default: 1.0)\n"
+        << "  --seed <N>                  RNG seed for sampling (default: 42)\n"
+        << "  --ignore-eos                Do not stop early on <|im_end|>/<|endoftext|> in --prompt mode\n"
         << "  --dump-logits <bin>         Write post-prefill FP32 [vocab_size] logits to binary file\n"
         << "  --kv-mode fp16|kvhist20     KV cache mode (default: fp16)\n"
         << "  --head-mode fp16|mips10     lm_head mode (default: fp16)\n"
         << "  --lut-mode auto|fp32|i16|i8 CPU LUT mode (default: auto=i16 VPERMI2W)\n"
+        << "  --prefill-mode auto|wmma|lut GPU prefill mode (default: auto=WMMA for BT>=32)\n"
         << "  --verify-sha256             Enforce SHA-256 verification on load (default: ON)\n"
         << "  --no-verify-sha256          Skip SHA-256 verification (dev only)\n"
         << "  --threads <N>               CPU thread count (default: 8)\n"
@@ -183,6 +202,9 @@ int main(int argc, char** argv) {
     try {
         std::string model_path;
         std::string backend = "cpu";
+        std::string tokenizer_path;
+        std::string prompt_text;
+        std::string system_prompt;
         std::string prompt_ids_str;
         std::string dump_logits_path;
         std::string cu_path_str;
@@ -191,9 +213,20 @@ int main(int argc, char** argv) {
         std::string x_bin_path;
         std::string y_bin_path;
         std::string contexts_str = "128,1024,4096";
+        std::string serve_host = "127.0.0.1";
+        int serve_port = 8080;
 
         slm::RunOptions opts;
+        slm::SamplingParams sampling;
         int n_predict = 16;
+        bool explicit_n_predict = false;
+        bool has_prompt_text = false;
+        bool chat_template = false;
+        bool chat_repl = false;
+        bool serve_mode = false;
+        bool tokenize_only = false;
+        bool tokenize_stdin = false;
+        bool ignore_eos = false;
         bool verify_sha256 = true;
         bool compile_only = false;
 #ifdef SPHERELUT_DEFAULT_BENCH
@@ -215,12 +248,29 @@ int main(int argc, char** argv) {
             if (arg == "--help" || arg == "-h") { print_usage(argv[0]); return 0; }
             else if (arg == "--model") model_path = need_val("--model");
             else if (arg == "--backend") backend = need_val("--backend");
+            else if (arg == "--tokenizer") tokenizer_path = need_val("--tokenizer");
+            else if (arg == "--prompt") { prompt_text = need_val("--prompt"); has_prompt_text = true; }
+            else if (arg == "--system") { system_prompt = need_val("--system"); chat_template = true; }
+            else if (arg == "--chat-template") chat_template = true;
+            else if (arg == "--chat") { chat_repl = true; chat_template = true; }
+            else if (arg == "--serve") serve_mode = true;
+            else if (arg == "--host") serve_host = need_val("--host");
+            else if (arg == "--port") serve_port = std::stoi(need_val("--port"));
+            else if (arg == "--tokenize-only") tokenize_only = true;
+            else if (arg == "--tokenize-stdin") { tokenize_only = true; tokenize_stdin = true; }
             else if (arg == "--prompt-ids") prompt_ids_str = need_val("--prompt-ids");
-            else if (arg == "--n-predict") n_predict = std::stoi(need_val("--n-predict"));
+            else if (arg == "--n-predict") { n_predict = std::stoi(need_val("--n-predict")); explicit_n_predict = true; }
+            else if (arg == "--temp") sampling.temperature = std::stof(need_val("--temp"));
+            else if (arg == "--top-k") sampling.top_k = std::stoi(need_val("--top-k"));
+            else if (arg == "--top-p") sampling.top_p = std::stof(need_val("--top-p"));
+            else if (arg == "--repeat-penalty") sampling.repeat_penalty = std::stof(need_val("--repeat-penalty"));
+            else if (arg == "--seed") sampling.seed = std::stoull(need_val("--seed"));
+            else if (arg == "--ignore-eos") ignore_eos = true;
             else if (arg == "--dump-logits") dump_logits_path = need_val("--dump-logits");
             else if (arg == "--kv-mode") opts.kv_mode = need_val("--kv-mode");
             else if (arg == "--head-mode") opts.head_mode = need_val("--head-mode");
             else if (arg == "--lut-mode") opts.lut_mode = need_val("--lut-mode");
+            else if (arg == "--prefill-mode") opts.prefill_mode = need_val("--prefill-mode");
             else if (arg == "--verify-sha256") verify_sha256 = true;
             else if (arg == "--no-verify-sha256") verify_sha256 = false;
             else if (arg == "--threads") opts.num_threads = std::stoi(need_val("--threads"));
@@ -239,6 +289,37 @@ int main(int argc, char** argv) {
             else if (arg == "--json") json_out_path = need_val("--json");
             else if (arg == "--verbose") opts.verbose = true;
             else throw std::runtime_error("Unknown CLI argument: " + arg);
+        }
+
+        // Pure-CPU BPE Tokenizer verification mode (ZERO model or GPU needed!)
+        if (tokenize_only) {
+            if (tokenizer_path.empty()) throw std::runtime_error("--tokenize-only requires --tokenizer <tokenizer.json>");
+            slm::BpeTokenizer tok;
+            tok.load(std::filesystem::path(tokenizer_path));
+            auto emit_one = [&](const std::string& text) {
+                auto ids = tok.encode(text, true);
+                auto dec = tok.decode(ids, false);
+                std::cout << "{\"ids\":[";
+                for (size_t k = 0; k < ids.size(); ++k) {
+                    if (k > 0) std::cout << ",";
+                    std::cout << ids[k];
+                }
+                std::cout << "],\"decoded\":\"" << slm::http_detail::json_esc(dec) << "\"}\n";
+            };
+            if (tokenize_stdin) {
+                // Protocol: each line is a JSON-encoded string literal so newlines/tabs/unicode round-trip cleanly!
+                std::string line;
+                while (std::getline(std::cin, line)) {
+                    if (!line.empty() && line.back() == '\r') line.pop_back();
+                    if (line.empty()) continue;
+                    slm::detail::JsonCursor cur(line);
+                    std::string s = cur.parse_string();
+                    emit_one(s);
+                }
+            } else {
+                emit_one(prompt_text);
+            }
+            return 0;
         }
 
         // Pure-CPU NVRTC 13.0 sm_89 compilation verification (ZERO GPU allocation!)
@@ -269,6 +350,27 @@ int main(int argc, char** argv) {
         double open_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_open0).count();
         const auto& hdr = slm_file.header();
 
+        // Optional BPE tokenizer load for --prompt, --chat, or --serve
+        const bool need_tokenizer = has_prompt_text || chat_repl || serve_mode || !tokenizer_path.empty();
+        slm::BpeTokenizer tokenizer;
+        if (need_tokenizer) {
+            std::filesystem::path tp = tokenizer_path.empty()
+                ? slm::BpeTokenizer::discover_tokenizer_path(std::filesystem::path(model_path))
+                : std::filesystem::path(tokenizer_path);
+            if (tp.empty()) {
+                throw std::runtime_error(
+                    "Could not locate tokenizer.json next to --model. Download Qwen2.5 tokenizer.json and pass --tokenizer <path>");
+            }
+            tokenizer.load(tp);
+#ifdef _WIN32
+            SetConsoleOutputCP(CP_UTF8);
+#endif
+        }
+
+        if ((has_prompt_text || chat_repl) && !explicit_n_predict) {
+            n_predict = 256;
+        }
+
         // Determine max_context cleanly
         std::vector<int32_t> bench_contexts;
         std::vector<int32_t> prompt_ids;
@@ -279,8 +381,24 @@ int main(int argc, char** argv) {
             if (!explicit_max_ctx) opts.max_context = max_c;
         } else if (!layer0_proj.empty()) {
             if (!explicit_max_ctx) opts.max_context = 64;
+        } else if (chat_repl || serve_mode) {
+            if (!explicit_max_ctx) opts.max_context = 4096;
+        } else if (has_prompt_text) {
+            std::string formatted = prompt_text;
+            if (chat_template) {
+                std::vector<slm::ChatMessage> msgs;
+                if (!system_prompt.empty()) msgs.push_back({"system", system_prompt});
+                else msgs.push_back({"system", "You are a helpful assistant."});
+                msgs.push_back({"user", prompt_text});
+                formatted = tokenizer.format_chatml(msgs, true);
+            }
+            prompt_ids = tokenizer.encode(formatted, true);
+            if (prompt_ids.empty()) prompt_ids.push_back(151644 % static_cast<int>(hdr.vocab_size));
+            if (!explicit_max_ctx) {
+                opts.max_context = std::max(512, static_cast<int>(prompt_ids.size()) + n_predict + 64);
+            }
         } else {
-            prompt_ids = prompt_ids_str.empty() ? std::vector<int32_t>{151644} : parse_int_list(prompt_ids_str);
+            prompt_ids = prompt_ids_str.empty() ? std::vector<int32_t>{151644 % static_cast<int>(hdr.vocab_size)} : parse_int_list(prompt_ids_str);
             if (!explicit_max_ctx) {
                 opts.max_context = std::max(256, static_cast<int>(prompt_ids.size()) + n_predict + 64);
             }
@@ -355,8 +473,9 @@ int main(int argc, char** argv) {
             js << "  \"repeats\": " << bench_repeats << ",\n";
 
             // Warmup (4 decode steps)
+            const int vsz = std::max(1, static_cast<int>(hdr.vocab_size));
             engine->reset_kv();
-            int32_t wtok = engine->prefill_greedy({151644, 8948, 198, 2610});
+            int32_t wtok = engine->prefill_greedy({151644 % vsz, 8948 % vsz, 198 % vsz, 2610 % vsz});
             for (int w = 0; w < 4; ++w) wtok = engine->decode_step_greedy(wtok);
 
             // 1. Real Prefill benchmark (pp512)
@@ -385,7 +504,7 @@ int main(int argc, char** argv) {
                 std::vector<double> tg0_times;
                 for (int r = 0; r < bench_repeats; ++r) {
                     engine->reset_kv();
-                    int32_t tok = engine->prefill_greedy({151644});
+                    int32_t tok = engine->prefill_greedy({151644 % vsz});
                     auto t0 = std::chrono::steady_clock::now();
                     for (int g = 0; g < bench_tg; ++g) {
                         tok = engine->decode_step_greedy(tok);
@@ -408,7 +527,7 @@ int main(int argc, char** argv) {
                 std::vector<double> tg_times;
                 for (int r = 0; r < bench_repeats; ++r) {
                     engine->seed_kv_for_bench(ctx);
-                    int32_t tok = 151644;
+                    int32_t tok = 151644 % vsz;
                     auto t0 = std::chrono::steady_clock::now();
                     for (int g = 0; g < bench_tg; ++g) {
                         tok = engine->decode_step_greedy(tok);
@@ -437,37 +556,169 @@ int main(int argc, char** argv) {
             return 0;
         }
 
-        // Mode C: Standard CLI Inference (+ optional --dump-logits)
+        // Mode B2: OpenAI-Compatible Loopback HTTP Server
+        if (serve_mode) {
+            slm::HttpServerConfig scfg;
+            scfg.host = serve_host;
+            scfg.port = serve_port;
+            scfg.model_id = std::filesystem::path(model_path).stem().string();
+            scfg.backend_name = st.backend_name;
+            scfg.kv_mode = opts.kv_mode;
+            scfg.head_mode = opts.head_mode;
+            slm::run_openai_http_server(*engine, tokenizer, scfg);
+            return 0;
+        }
+
+        // Mode B3: Interactive Multi-Turn ChatML REPL (persistent KV cache!)
+        if (chat_repl) {
+            std::cerr << "[spherelut-chat] Loaded " << std::filesystem::path(model_path).filename().string()
+                      << " (" << st.backend_name << ", kv=" << opts.kv_mode << ", head=" << opts.head_mode
+                      << ", max_ctx=" << opts.max_context << ")\n"
+                      << "[spherelut-chat] Type your message (/reset clears KV cache, /quit exits).\n";
+            std::string sys_text = system_prompt.empty() ? "You are a helpful assistant." : system_prompt;
+            slm::TokenSampler sampler(sampling);
+            std::vector<int32_t> history;
+            bool first_turn = true;
+            engine->reset_kv();
+
+            while (true) {
+                std::cout << "\n> " << std::flush;
+                std::string user_line;
+                if (!std::getline(std::cin, user_line)) break;
+                if (!user_line.empty() && user_line.back() == '\r') user_line.pop_back();
+                if (user_line == "/quit" || user_line == "/exit") break;
+                if (user_line == "/reset") {
+                    engine->reset_kv();
+                    history.clear();
+                    first_turn = true;
+                    std::cerr << "[spherelut-chat] KV cache cleared.\n";
+                    continue;
+                }
+                if (user_line.empty()) continue;
+
+                std::string turn_str;
+                if (first_turn) {
+                    turn_str = "<|im_start|>system\n" + sys_text + "<|im_end|>\n";
+                    first_turn = false;
+                }
+                turn_str += "<|im_start|>user\n" + user_line + "<|im_end|>\n<|im_start|>assistant\n";
+                auto turn_ids = tokenizer.encode(turn_str, true);
+                if (engine->current_pos() + static_cast<int>(turn_ids.size()) + n_predict >= opts.max_context) {
+                    std::cerr << "[spherelut-chat] Context limit reached; resetting KV cache.\n";
+                    engine->reset_kv();
+                    history.clear();
+                    turn_str = "<|im_start|>system\n" + sys_text + "<|im_end|>\n<|im_start|>user\n"
+                             + user_line + "<|im_end|>\n<|im_start|>assistant\n";
+                    turn_ids = tokenizer.encode(turn_str, true);
+                }
+
+                history.insert(history.end(), turn_ids.begin(), turn_ids.end());
+                std::vector<float> logits;
+                auto t_p0 = std::chrono::steady_clock::now();
+                int32_t next_tok = 0;
+                if (sampling.is_pure_greedy()) {
+                    next_tok = engine->prefill_greedy(turn_ids);
+                } else {
+                    engine->prefill(turn_ids, logits);
+                    next_tok = sampler.sample(logits, history);
+                }
+                double p_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+
+                slm::BpeTokenizer::StreamDecoder dec(tokenizer, true);
+                auto t_g0 = std::chrono::steady_clock::now();
+                int gen_n = 0;
+                for (int step = 0; step < n_predict; ++step) {
+                    if (step > 0) {
+                        if (sampling.is_pure_greedy()) next_tok = engine->decode_step_greedy(next_tok);
+                        else { engine->decode_step(next_tok, logits); next_tok = sampler.sample(logits, history); }
+                    }
+                    if (tokenizer.is_eos(next_tok)) break;
+                    ++gen_n;
+                    history.push_back(next_tok);
+                    std::string chunk = dec.push(next_tok);
+                    if (!chunk.empty()) std::cout << chunk << std::flush;
+                }
+                std::cout << dec.flush() << "\n" << std::flush;
+                double g_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_g0).count();
+                // Feed <|im_end|>\n into KV cache so multi-turn boundaries stay clean
+                auto end_ids = tokenizer.encode("<|im_end|>\n", true);
+                if (!end_ids.empty() && engine->current_pos() + static_cast<int>(end_ids.size()) < opts.max_context) {
+                    (void)engine->prefill_greedy(end_ids);
+                    history.insert(history.end(), end_ids.begin(), end_ids.end());
+                }
+                double g_tps = (gen_n > 1 && g_ms > 0.0) ? ((gen_n - 1) / (g_ms * 1e-3)) : 0.0;
+                std::cerr << std::fixed << std::setprecision(1)
+                          << "[prefill " << turn_ids.size() << " tok in " << p_ms << " ms | gen "
+                          << gen_n << " tok @ " << g_tps << " tok/s | ctx=" << engine->current_pos() << "]\n";
+            }
+            return 0;
+        }
+
+        // Mode C: Standard CLI Inference (+ optional --prompt text streaming OR --prompt-ids JSON parity)
         engine->reset_kv();
         std::vector<int32_t> generated;
         generated.reserve(n_predict);
+        std::vector<int32_t> history = prompt_ids;
+        slm::TokenSampler sampler(sampling);
+        std::vector<float> logits;
 
         auto t_pref0 = std::chrono::steady_clock::now();
         int32_t next_tok = 0;
         if (!dump_logits_path.empty()) {
-            std::vector<float> logits;
             engine->prefill(prompt_ids, logits);
             std::ofstream ofs(dump_logits_path, std::ios::binary | std::ios::trunc);
             if (!ofs) throw std::runtime_error("Failed to open --dump-logits: " + dump_logits_path);
             ofs.write(reinterpret_cast<const char*>(logits.data()), static_cast<std::streamsize>(logits.size() * sizeof(float)));
-            auto it = std::max_element(logits.begin(), logits.end());
-            next_tok = static_cast<int32_t>(std::distance(logits.begin(), it));
-        } else {
+            next_tok = sampling.is_pure_greedy()
+                ? static_cast<int32_t>(std::distance(logits.begin(), std::max_element(logits.begin(), logits.end())))
+                : sampler.sample(logits, history);
+        } else if (sampling.is_pure_greedy()) {
             next_tok = engine->prefill_greedy(prompt_ids);
+        } else {
+            engine->prefill(prompt_ids, logits);
+            next_tok = sampler.sample(logits, history);
         }
         double prefill_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pref0).count();
 
+        std::string generated_text;
         auto t_gen0 = std::chrono::steady_clock::now();
-        if (n_predict > 0) {
-            generated.push_back(next_tok);
-            for (int step = 1; step < n_predict; ++step) {
-                next_tok = engine->decode_step_greedy(next_tok);
+        if (has_prompt_text && tokenizer.is_loaded()) {
+            slm::BpeTokenizer::StreamDecoder dec(tokenizer, true);
+            for (int step = 0; step < n_predict; ++step) {
+                if (step > 0) {
+                    if (sampling.is_pure_greedy()) next_tok = engine->decode_step_greedy(next_tok);
+                    else { engine->decode_step(next_tok, logits); next_tok = sampler.sample(logits, history); }
+                }
+                if (!ignore_eos && tokenizer.is_eos(next_tok)) break;
                 generated.push_back(next_tok);
+                history.push_back(next_tok);
+                std::string chunk = dec.push(next_tok);
+                if (!chunk.empty()) {
+                    generated_text += chunk;
+                    std::cout << chunk << std::flush;
+                }
+            }
+            std::string tail = dec.flush();
+            if (!tail.empty()) {
+                generated_text += tail;
+                std::cout << tail << std::flush;
+            }
+            std::cout << "\n" << std::flush;
+        } else {
+            if (n_predict > 0) {
+                generated.push_back(next_tok);
+                history.push_back(next_tok);
+                for (int step = 1; step < n_predict; ++step) {
+                    if (sampling.is_pure_greedy()) next_tok = engine->decode_step_greedy(next_tok);
+                    else { engine->decode_step(next_tok, logits); next_tok = sampler.sample(logits, history); }
+                    generated.push_back(next_tok);
+                    history.push_back(next_tok);
+                }
             }
         }
         double gen_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_gen0).count();
-        double gen_tok_s = (n_predict > 1 && gen_ms > 0.0)
-            ? (static_cast<double>(n_predict - 1) / (gen_ms * 1e-3))
+        double gen_tok_s = (generated.size() > 1 && gen_ms > 0.0)
+            ? (static_cast<double>(generated.size() - 1) / (gen_ms * 1e-3))
             : 0.0;
 
         std::ostringstream js;
@@ -486,9 +737,12 @@ int main(int argc, char** argv) {
         js << "  \"peak_vram_gib\": " << st.peak_vram_gib << ",\n";
         js << "  \"prompt_tokens\": " << prompt_ids.size() << ",\n";
         js << "  \"prefill_ms\": " << prefill_ms << ",\n";
-        js << "  \"n_predict\": " << n_predict << ",\n";
+        js << "  \"n_predict\": " << generated.size() << ",\n";
         js << "  \"gen_ms\": " << gen_ms << ",\n";
         js << "  \"gen_tok_s\": " << gen_tok_s << ",\n";
+        if (has_prompt_text) {
+            js << "  \"generated_text\": \"" << slm::http_detail::json_esc(generated_text) << "\",\n";
+        }
         js << "  \"generated_ids\": [";
         for (size_t i = 0; i < generated.size(); ++i) {
             if (i > 0) js << ",";
@@ -498,7 +752,14 @@ int main(int argc, char** argv) {
 
         std::string out_json = js.str();
         if (!json_out_path.empty()) write_text_atomic(std::filesystem::path(json_out_path), out_json);
-        std::cout << out_json;
+        if (has_prompt_text) {
+            std::cerr << std::fixed << std::setprecision(2)
+                      << "[spherelut] prefill=" << prompt_ids.size() << " tok (" << prefill_ms
+                      << " ms, " << (prompt_ids.size() / std::max(prefill_ms * 1e-3, 1e-9))
+                      << " tok/s) | gen=" << generated.size() << " tok (" << gen_tok_s << " tok/s)\n";
+        } else {
+            std::cout << out_json;
+        }
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << "\n";
