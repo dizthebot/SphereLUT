@@ -1,0 +1,404 @@
+% ============================================================================
+% jdendres-report.sty — Unified Google Research x Anthropic Technical Report Style
+% Author: Jordan D. Endres (https://jordanendres.com)
+% Engine: 100% compatible with both arXiv pdfLaTeX (TeX Live) and Tectonic/XeTeX.
+% ============================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{jdendres-report}[2026/12/14 v1.1 Google Research x Anthropic Editorial Report]
+
+\RequirePackage{iftex}
+
+% --- Core layout & geometry (airy single-column monograph measure: 6.66 in) ---
+\RequirePackage[
+  letterpaper,
+  top=0.80in,
+  bottom=0.82in,
+  left=0.92in,
+  right=0.92in,
+  headheight=14pt,
+  headsep=18pt,
+  footskip=24pt
+]{geometry}
+
+% --- Math & Dual-Engine Typography (XCharter serif body + FiraSans headings + FiraMono code) ---
+\RequirePackage{amsmath,amsthm,mathtools}
+\ifPDFTeX
+  \RequirePackage[T1]{fontenc}
+  \RequirePackage[utf8]{inputenc}
+  \RequirePackage{XCharter}
+  \RequirePackage[xcharter,vvarbb]{newtxmath}
+  \RequirePackage[scaled=0.90,lining,tabular]{FiraSans}
+  \RequirePackage[scaled=0.84]{FiraMono}
+\else
+  \RequirePackage[T1]{fontenc}
+  \RequirePackage[type1]{XCharter}
+  \RequirePackage[xcharter,vvarbb]{newtxmath}
+  \RequirePackage[no-math]{fontspec}
+  \AtBeginDocument{%
+    \renewcommand{\bfdefault}{bx}%
+    \setmainfont{XCharter-Roman.otf}[
+      BoldFont=XCharter-Bold.otf,
+      ItalicFont=XCharter-Italic.otf,
+      BoldItalicFont=XCharter-BoldItalic.otf,
+      SmallCapsFeatures={Letters=SmallCaps}
+    ]%
+    \setsansfont{FiraSans-Regular.otf}[
+      Scale=0.90,
+      BoldFont=FiraSans-Bold.otf,
+      ItalicFont=FiraSans-Italic.otf,
+      BoldItalicFont=FiraSans-BoldItalic.otf
+    ]%
+    \setmonofont{FiraMono-Regular.otf}[
+      Scale=0.84,
+      BoldFont=FiraMono-Bold.otf,
+      AutoFakeSlant=0.16
+    ]%
+  }
+\fi
+\RequirePackage{microtype}
+\RequirePackage{graphicx}
+\RequirePackage{booktabs}
+\RequirePackage{array}
+\RequirePackage{enumitem}
+\RequirePackage{url}
+\RequirePackage[table]{xcolor}
+\RequirePackage{titlesec}
+\RequirePackage{fancyhdr}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{caption}
+\RequirePackage{float}
+
+% --- Google Research (Gold Standard) x Anthropic (Editorial Warmth) Palette ---
+\definecolor{GRInk}{HTML}{18191D}        % --glue-grey-1100: display titles & H1/H2
+\definecolor{GRBody}{HTML}{212226}       % --glue-grey-1000: crisp charcoal body ink
+\definecolor{GRSlate}{HTML}{5F6368}      % --glue-grey-700: muted H3, captions, chrome
+\definecolor{GRMuted}{HTML}{80868B}      % --glue-grey-600: hairlines & metadata
+\definecolor{GRBorder}{HTML}{E1E6EC}     % --glue-grey-100: card borders & dividers
+\definecolor{GRMist}{HTML}{F8F9FC}       % --glue-grey-10: clean cool surface
+\definecolor{GRPill}{HTML}{EFF2F7}       % --glue-grey-20: table headers & pills
+\definecolor{GRBlue}{HTML}{1A73E8}       % Google Research primary blue
+\definecolor{GRBlueDeep}{HTML}{174EA6}   % Deep link / citation blue
+\definecolor{GRBlueSoft}{HTML}{E8F0FE}   % Subtle blue wash
+\definecolor{GRGreen}{HTML}{188038}      % Google Emerald (certified / verified)
+\definecolor{GRYellow}{HTML}{F9AB00}     % Google Amber (spectrum accent)
+\definecolor{GRRed}{HTML}{D93025}        % Google Coral/Red (spectrum accent)
+\definecolor{AnthroClay}{HTML}{C6613F}   % Anthropic warm clay (honest boundaries / callouts)
+\definecolor{AnthroIvory}{HTML}{FAF9F5}  % Anthropic editorial warm ivory surface
+\definecolor{AnthroOat}{HTML}{E3DACC}    % Anthropic warm stone hairline
+
+% --- Hyperref (subtle authoritative Google Research blue links) ---
+\RequirePackage[
+  colorlinks=true,
+  linkcolor=GRBlueDeep,
+  citecolor=GRBlueDeep,
+  urlcolor=GRBlueDeep,
+  pdfborder={0 0 0}
+]{hyperref}
+
+% --- Editorial reading rhythm (Anthropic single-column cadence + clean line breaking) ---
+\color{GRBody}
+\linespread{1.14}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1.5pt minus 1pt}
+\setlength{\emergencystretch}{1.8em}
+\tolerance=1200
+\raggedbottom
+\setlist{leftmargin=1.5em,itemsep=2.5pt,topsep=3pt,parsep=1pt}
+
+% --- Crisp table defaults ---
+\renewcommand{\arraystretch}{1.20}
+\setlength{\tabcolsep}{5.5pt}
+\newcommand{\jdheadrow}{\rowcolor{GRPill}}
+
+% --- Editorial Captions ([Figure N] / [Table N] bold sans lead-in) ---
+\captionsetup{
+  font={small,color=GRBody},
+  labelfont={sf,bf,color=GRInk},
+  labelsep=period,
+  skip=7pt,
+  justification=raggedright,
+  singlelinecheck=false
+}
+
+% --- Section Heading Hierarchy (Google Research Sans + Anthropic Muted H3) ---
+\titleformat{\section}
+  {\sffamily\fontsize{13.2}{16.5}\selectfont\bfseries\color{GRInk}}
+  {\color{GRBlue}\thesection}{0.65em}{}
+\titlespacing*{\section}{0pt}{16pt plus 4pt minus 2pt}{5.5pt plus 1pt}
+
+\titleformat{\subsection}
+  {\sffamily\fontsize{11.0}{14.2}\selectfont\bfseries\color{GRInk}}
+  {\color{GRSlate}\thesubsection}{0.55em}{}
+\titlespacing*{\subsection}{0pt}{12pt plus 3pt minus 1pt}{3.5pt plus 1pt}
+
+\titleformat{\subsubsection}
+  {\sffamily\fontsize{10.0}{13.2}\selectfont\bfseries\color{GRSlate}}
+  {\thesubsubsection}{0.5em}{}
+\titlespacing*{\subsubsection}{0pt}{9pt plus 2pt minus 1pt}{3pt plus 1pt}
+
+\titleformat{\paragraph}[runin]
+  {\sffamily\normalsize\bfseries\color{GRInk}}
+  {}{0pt}{}
+\titlespacing*{\paragraph}{0pt}{6.5pt plus 1.5pt minus 1pt}{0.65em}
+
+% --- Metadata storage for masthead & running chrome ---
+\newcommand{\@jdRunningTitle}{Technical Report}
+\newcommand{\@jdCategory}{TECHNICAL REPORT}
+\newcommand{\@jdVersion}{v1.0.0}
+\newcommand{\@jdDate}{December 2026}
+\newcommand{\@jdRepoUrl}{https://github.com/inSeas0n}
+\newcommand{\@jdRepoLabel}{github.com/inSeas0n}
+\newcommand{\@jdDoi}{}
+\newcommand{\@jdDoiUrl}{}
+\newcommand{\@jdWebUrl}{https://jordanendres.com}
+\newcommand{\@jdWebLabel}{jordanendres.com}
+\newcommand{\@jdOrcid}{0009-0007-1081-324X}
+\newcommand{\@jdEmail}{jdendres93@gmail.com}
+\newcommand{\@jdTitleText}{}
+
+\newcommand{\jdRunningTitle}[1]{\renewcommand{\@jdRunningTitle}{#1}}
+\newcommand{\jdCategory}[1]{\renewcommand{\@jdCategory}{#1}}
+\newcommand{\jdVersion}[1]{\renewcommand{\@jdVersion}{#1}}
+\newcommand{\jdDate}[1]{\renewcommand{\@jdDate}{#1}}
+\newcommand{\jdRepo}[2]{\renewcommand{\@jdRepoUrl}{#1}\renewcommand{\@jdRepoLabel}{#2}}
+\newcommand{\jdDoi}[2]{\renewcommand{\@jdDoiUrl}{#1}\renewcommand{\@jdDoi}{#2}}
+\newcommand{\jdWeb}[2]{\renewcommand{\@jdWebUrl}{#1}\renewcommand{\@jdWebLabel}{#2}}
+\newcommand{\jdTitle}[1]{\renewcommand{\@jdTitleText}{#1}}
+
+% --- Running Headers & Footers (Anthropic minimalist footer + Google Research top chrome) ---
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\fancyhead[L]{\sffamily\footnotesize\color{GRSlate}\@jdRunningTitle}
+\fancyhead[R]{\sffamily\footnotesize\color{GRMuted}\@jdVersion\enspace\textperiodcentered\enspace\@jdDate}
+\fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}}
+\fancyfoot[R]{\sffamily\footnotesize\color{GRSlate}\thepage}
+
+\fancypagestyle{jdplain}{
+  \fancyhf{}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\footrulewidth}{0.4pt}
+  \renewcommand{\footrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \footrulewidth\hfill}}
+  \fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}}
+  \fancyfoot[R]{\sffamily\footnotesize\color{GRSlate}\thepage}
+}
+
+% --- Google Research 4-Color Spectrum Hairline + Left-Aligned Editorial Masthead ---
+\newcommand{\jdMakeTitle}{%
+  \thispagestyle{jdplain}%
+  \vspace*{-0.34in}%
+  \noindent%
+  {\color{GRBlue}\rule{0.42\textwidth}{2.4pt}}%
+  {\color{GRGreen}\rule{0.20\textwidth}{2.4pt}}%
+  {\color{GRYellow}\rule{0.19\textwidth}{2.4pt}}%
+  {\color{GRRed}\rule{0.19\textwidth}{2.4pt}}%
+  \par\vspace{7pt}%
+  {\sffamily\footnotesize\bfseries\color{GRBlue}\@jdCategory}%
+  {\sffamily\footnotesize\color{GRMuted}\enspace\textperiodcentered\enspace\@jdVersion}%
+  \hfill%
+  {\sffamily\footnotesize\color{GRSlate}\@jdDate}%
+  \par\vspace{5pt}%
+  {\raggedright\sffamily\fontsize{17.5}{21.5}\selectfont\bfseries\color{GRInk}\@jdTitleText\par}%
+  \vspace{7pt}%
+  {\sffamily\fontsize{9.0}{12.5}\selectfont\color{GRBody}%
+    \textbf{Jordan D. Endres}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
+    {\color{GRSlate}Independent Researcher}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
+    {\color{GRSlate}ORCID:\ \href{https://orcid.org/\@jdOrcid}{\texttt{\@jdOrcid}}}\par
+    \vspace{1.5pt}%
+    \fontsize{8.4}{11.5}\selectfont\color{GRSlate}%
+    \href{mailto:\@jdEmail}{\texttt{\@jdEmail}}%
+    \enspace{\color{GRMuted}\textperiodcentered}\enspace%
+    \href{\@jdRepoUrl}{\texttt{\@jdRepoLabel}}%
+    \ifx\@jdDoi\@empty\else%
+      \enspace{\color{GRMuted}\textperiodcentered}\enspace%
+      DOI:\ \href{\@jdDoiUrl}{\texttt{\@jdDoi}}%
+    \fi%
+    \par%
+  }%
+  \vspace{6pt}%
+  \noindent{\color{GRBorder}\rule{\textwidth}{0.6pt}}%
+  \par\vspace{7pt}%
+}
+
+% --- Signature Shaded Abstract Card (Google Research Mist + Blue Accent Bar) ---
+\newtcolorbox{jdabstract}{
+  enhanced,
+  breakable,
+  lines before break=5,
+  colback=GRMist,
+  colframe=GRBorder,
+  boxrule=0.6pt,
+  arc=3pt,
+  borderline west={3pt}{0pt}{GRBlue},
+  left=11pt,
+  right=11pt,
+  top=7pt,
+  bottom=7pt,
+  before skip=2pt,
+  after skip=7pt,
+  fontupper=\fontsize{8.85}{12.15}\selectfont\color{GRBody},
+  before upper={\setlength{\parskip}{3.5pt}\noindent{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{GRBlue}ABSTRACT}\par\vspace{3pt}}
+}
+
+% --- 4-Column Executive KPI Strip (Google Research Glanceable Summary) ---
+\newcommand{\jdkpicard}[2]{%
+  \begin{minipage}[t]{0.233\textwidth}%
+    \begin{tcolorbox}[
+      enhanced,
+      colback=white,
+      colframe=GRBorder,
+      boxrule=0.6pt,
+      arc=3pt,
+      left=6.5pt,right=6.5pt,top=5.5pt,bottom=5.5pt,
+      boxsep=0pt
+    ]%
+      {\raggedright\sffamily\fontsize{10.6}{12.8}\selectfont\bfseries\color{GRInk}#1\par}%
+      \vspace{1.8pt}%
+      {\raggedright\sffamily\fontsize{7.3}{9.4}\selectfont\color{GRSlate}#2\par}%
+    \end{tcolorbox}%
+  \end{minipage}%
+}
+
+\newcommand{\jdkpistrip}[8]{%
+  \noindent\jdkpicard{#1}{#2}\hfill\jdkpicard{#3}{#4}\hfill\jdkpicard{#5}{#6}\hfill\jdkpicard{#7}{#8}%
+  \par\vspace{9pt}%
+}
+
+% --- Architectural Formal Environments (Upright Serif + Crisp Left Accent Bar) ---
+\newcounter{jdthm}
+\newcounter{jdcor}
+\newcounter{jdprop}
+\newcounter{jdlem}
+\newcounter{jddef}
+\newcounter{jdrem}
+
+\tcbset{
+  jdformalbase/.style={
+    enhanced,
+    breakable,
+    lines before break=5,
+    colback=GRMist,
+    colframe=GRBorder,
+    boxrule=0.5pt,
+    arc=2.5pt,
+    left=11pt,
+    right=11pt,
+    top=7.5pt,
+    bottom=7.5pt,
+    before skip=8pt,
+    after skip=8pt,
+    fonttitle=\sffamily\fontsize{9.5}{12}\selectfont\bfseries\color{GRInk},
+    coltitle=GRInk,
+    colbacktitle=GRMist,
+    boxed title style={empty,size=minimal},
+    attach title to upper={\par\nopagebreak\vspace{3pt}\nopagebreak},
+    fontupper=\normalfont\color{GRBody}
+  }
+}
+
+\newenvironment{theorem}[1][]{%
+  \refstepcounter{jdthm}%
+  \begin{tcolorbox}[
+    jdformalbase,
+    borderline west={2.8pt}{0pt}{GRBlue},
+    title={Theorem~\thejdthm\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
+  ]%
+}{\end{tcolorbox}}
+
+\newenvironment{corollary}[1][]{%
+  \refstepcounter{jdcor}%
+  \begin{tcolorbox}[
+    jdformalbase,
+    borderline west={2.8pt}{0pt}{GRGreen},
+    title={Corollary~\thejdcor\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
+  ]%
+}{\end{tcolorbox}}
+
+\newenvironment{proposition}[1][]{%
+  \refstepcounter{jdprop}%
+  \begin{tcolorbox}[
+    jdformalbase,
+    borderline west={2.8pt}{0pt}{GRBlueDeep},
+    title={Proposition~\thejdprop\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
+  ]%
+}{\end{tcolorbox}}
+
+\newenvironment{lemma}[1][]{%
+  \refstepcounter{jdlem}%
+  \begin{tcolorbox}[
+    jdformalbase,
+    borderline west={2.4pt}{0pt}{GRSlate},
+    title={Lemma~\thejdlem\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
+  ]%
+}{\end{tcolorbox}}
+
+\newenvironment{definition}[1][]{%
+  \refstepcounter{jddef}%
+  \begin{tcolorbox}[
+    jdformalbase,
+    colback=white,
+    borderline west={2.4pt}{0pt}{GRMuted},
+    title={Definition~\thejddef\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
+  ]%
+}{\end{tcolorbox}}
+
+\newenvironment{remark}[1][]{%
+  \refstepcounter{jdrem}%
+  \begin{tcolorbox}[
+    enhanced,
+    breakable,
+    lines before break=4,
+    colback=AnthroIvory,
+    colframe=AnthroOat,
+    boxrule=0.5pt,
+    arc=2.5pt,
+    borderline west={2.6pt}{0pt}{AnthroClay},
+    left=11pt,right=11pt,top=7pt,bottom=7pt,
+    before skip=8pt,after skip=8pt,
+    fontupper=\fontsize{9.4}{13.2}\selectfont\color{GRBody}
+  ]%
+  {\sffamily\bfseries\color{AnthroClay}Remark~\thejdrem\if\relax\detokenize{#1}\relax.\else\ (#1).\fi}\enspace%
+}{\end{tcolorbox}}
+
+% --- Anthropic-Inspired Editorial Callout (Warm Ivory + Clay Bar for Honest Boundaries / Takeaways) ---
+\newenvironment{jdcallout}[2][AnthroClay]{%
+  \begin{tcolorbox}[
+    enhanced,
+    breakable,
+    lines before break=4,
+    colback=AnthroIvory,
+    colframe=AnthroOat,
+    boxrule=0.55pt,
+    arc=3pt,
+    borderline west={3pt}{0pt}{#1},
+    left=11pt,right=11pt,top=8pt,bottom=8pt,
+    before skip=9pt,after skip=9pt,
+    fontupper=\fontsize{9.4}{13.2}\selectfont\color{GRBody}
+  ]%
+  {\sffamily\fontsize{9.2}{12}\selectfont\bfseries\color{#1}#2}\par\nopagebreak\vspace{3pt}\nopagebreak%
+}{\end{tcolorbox}}
+
+% --- Clean Proof lead-in (bold FiraSans for both default Proof and optional [Proof of ...]) ---
+\renewcommand{\proofname}{Proof}
+\renewcommand{\qedsymbol}{{\color{GRSlate}$\square$}}
+\renewenvironment{proof}[1][\proofname]{\par
+  \pushQED{\qed}%
+  \normalfont \topsep6\p@\@plus6\p@\relax
+  \trivlist
+  \item[\hskip\labelsep
+        \sffamily\bfseries\color{GRInk}%
+    #1\@addpunct{.}]\ignorespaces
+}{%
+  \popQED\endtrivlist\@endpefalse
+}
+
+% --- Footnote rule in subtle GRBorder ---
+\renewcommand{\footnoterule}{%
+  \kern-3pt%
+  {\color{GRBorder}\hrule width 0.38\textwidth height 0.5pt}%
+  \kern 2.6pt%
+}
+
+\endinput
