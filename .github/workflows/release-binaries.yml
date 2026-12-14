@@ -1,0 +1,103 @@
+name: Build & Attach Release Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing GitHub Release tag to attach prebuilt CLI binaries to"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64-portable
+            os: ubuntu-latest
+            avx512: "OFF"
+            archive: tar.gz
+            smoke: true
+          - name: linux-x64-avx512
+            os: ubuntu-latest
+            avx512: "ON"
+            archive: tar.gz
+            smoke: false
+          - name: windows-x64-portable
+            os: windows-latest
+            avx512: "OFF"
+            archive: zip
+            smoke: true
+          - name: windows-x64-avx512
+            os: windows-latest
+            avx512: "ON"
+            archive: zip
+            smoke: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Configure and build SphereLUT C++20 runtime (${{ matrix.name }})
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_AVX512=${{ matrix.avx512 }} -DSPHERELUT_NATIVE=OFF
+          cmake --build build --config Release --parallel 4
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          PKG="spherelut-${{ inputs.tag }}-${{ matrix.name }}"
+          mkdir -p "dist/${PKG}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            cp build/Release/spherelut-cli.exe "dist/${PKG}/"
+            cp build/Release/spherelut-bench.exe "dist/${PKG}/"
+            cp build/spherelut_sm89_decode.cu "dist/${PKG}/"
+            if [ "${{ matrix.smoke }}" = "true" ]; then
+              "./dist/${PKG}/spherelut-cli.exe" --help
+            fi
+          else
+            cp build/spherelut-cli "dist/${PKG}/"
+            cp build/spherelut-bench "dist/${PKG}/"
+            cp build/spherelut_sm89_decode.cu "dist/${PKG}/"
+            chmod +x "dist/${PKG}/spherelut-cli" "dist/${PKG}/spherelut-bench"
+            if [ "${{ matrix.smoke }}" = "true" ]; then
+              "./dist/${PKG}/spherelut-cli" --help
+            fi
+          fi
+          cp LICENSE-MIT LICENSE-APACHE README.md "dist/${PKG}/"
+          mkdir -p upload
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd dist && 7z a -tzip "../upload/${PKG}.zip" "${PKG}")
+          else
+            tar -C dist -czf "upload/${PKG}.tar.gz" "${PKG}"
+          fi
+          ls -lh upload/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.name }}
+          path: upload/*
+
+  attach:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Compute SHA-256 checksums and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd artifacts
+          sha256sum spherelut-* > "spherelut-${{ inputs.tag }}-binaries-SHA256SUMS.txt"
+          cat "spherelut-${{ inputs.tag }}-binaries-SHA256SUMS.txt"
+          gh release upload "${{ inputs.tag }}" spherelut-* --repo "${{ github.repository }}" --clobber
