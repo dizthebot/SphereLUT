@@ -1,10 +1,10 @@
 % ============================================================================
-% jdendres-report.sty — Unified Google Research x Anthropic Technical Report Style
+% jdendres-report.sty — Independent Editorial Technical Report Style
 % Author: Jordan D. Endres (https://jordanendres.com)
 % Engine: 100% compatible with both arXiv pdfLaTeX (TeX Live) and Tectonic/XeTeX.
 % ============================================================================
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{jdendres-report}[2026/12/14 v1.1 Google Research x Anthropic Editorial Report]
+\ProvidesPackage{jdendres-report}[2026/12/14 v1.2 Independent Editorial Technical Report]
 
 \RequirePackage{iftex}
 
@@ -68,25 +68,25 @@
 \RequirePackage{caption}
 \RequirePackage{float}
 
-% --- Google Research (Gold Standard) x Anthropic (Editorial Warmth) Palette ---
-\definecolor{GRInk}{HTML}{18191D}        % --glue-grey-1100: display titles & H1/H2
-\definecolor{GRBody}{HTML}{212226}       % --glue-grey-1000: crisp charcoal body ink
-\definecolor{GRSlate}{HTML}{5F6368}      % --glue-grey-700: muted H3, captions, chrome
-\definecolor{GRMuted}{HTML}{80868B}      % --glue-grey-600: hairlines & metadata
-\definecolor{GRBorder}{HTML}{E1E6EC}     % --glue-grey-100: card borders & dividers
-\definecolor{GRMist}{HTML}{F8F9FC}       % --glue-grey-10: clean cool surface
-\definecolor{GRPill}{HTML}{EFF2F7}       % --glue-grey-20: table headers & pills
-\definecolor{GRBlue}{HTML}{1A73E8}       % Google Research primary blue
+% --- Editorial Technical Report Palette ---
+\definecolor{GRInk}{HTML}{18191D}        % Display titles & H1/H2
+\definecolor{GRBody}{HTML}{212226}       % Crisp charcoal body ink
+\definecolor{GRSlate}{HTML}{5F6368}      % Muted H3, captions, chrome
+\definecolor{GRMuted}{HTML}{80868B}      % Hairlines & metadata
+\definecolor{GRBorder}{HTML}{E1E6EC}     % Card borders & dividers
+\definecolor{GRMist}{HTML}{F8F9FC}       % Clean cool surface
+\definecolor{GRPill}{HTML}{EFF2F7}       % Table headers & pills
+\definecolor{GRBlue}{HTML}{1A73E8}       % Primary accent blue
 \definecolor{GRBlueDeep}{HTML}{174EA6}   % Deep link / citation blue
 \definecolor{GRBlueSoft}{HTML}{E8F0FE}   % Subtle blue wash
-\definecolor{GRGreen}{HTML}{188038}      % Google Emerald (certified / verified)
-\definecolor{GRYellow}{HTML}{F9AB00}     % Google Amber (spectrum accent)
-\definecolor{GRRed}{HTML}{D93025}        % Google Coral/Red (spectrum accent)
-\definecolor{AnthroClay}{HTML}{C6613F}   % Anthropic warm clay (honest boundaries / callouts)
-\definecolor{AnthroIvory}{HTML}{FAF9F5}  % Anthropic editorial warm ivory surface
-\definecolor{AnthroOat}{HTML}{E3DACC}    % Anthropic warm stone hairline
+\definecolor{GRGreen}{HTML}{188038}      % Emerald (certified / verified)
+\definecolor{GRYellow}{HTML}{F9AB00}     % Amber (spectrum accent)
+\definecolor{GRRed}{HTML}{D93025}        % Coral/Red (spectrum accent)
+\definecolor{AnthroClay}{HTML}{C6613F}   % Warm clay (honest boundaries / callouts)
+\definecolor{AnthroIvory}{HTML}{FAF9F5}  % Editorial warm ivory surface
+\definecolor{AnthroOat}{HTML}{E3DACC}    % Warm stone hairline
 
-% --- Hyperref (subtle authoritative Google Research blue links) ---
+% --- Hyperref (subtle authoritative deep blue links) ---
 \RequirePackage[
   colorlinks=true,
   linkcolor=GRBlueDeep,
@@ -95,7 +95,7 @@
   pdfborder={0 0 0}
 ]{hyperref}
 
-% --- Editorial reading rhythm (Anthropic single-column cadence + clean line breaking) ---
+% --- Editorial reading rhythm (single-column cadence + clean line breaking) ---
 \color{GRBody}
 \linespread{1.14}
 \setlength{\parindent}{0pt}
@@ -120,7 +120,7 @@
   singlelinecheck=false
 }
 
-% --- Section Heading Hierarchy (Google Research Sans + Anthropic Muted H3) ---
+% --- Section Heading Hierarchy (Sans H1/H2 + Muted H3) ---
 \titleformat{\section}
   {\sffamily\fontsize{13.2}{16.5}\selectfont\bfseries\color{GRInk}}
   {\color{GRBlue}\thesection}{0.65em}{}
@@ -165,7 +165,7 @@
 \newcommand{\jdWeb}[2]{\renewcommand{\@jdWebUrl}{#1}\renewcommand{\@jdWebLabel}{#2}}
 \newcommand{\jdTitle}[1]{\renewcommand{\@jdTitleText}{#1}}
 
-% --- Running Headers & Footers (Anthropic minimalist footer + Google Research top chrome) ---
+% --- Running Headers & Footers (minimalist footer + crisp top chrome) ---
 \pagestyle{fancy}
 \fancyhf{}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -181,11 +181,11 @@
   \renewcommand{\headrulewidth}{0pt}
   \renewcommand{\footrulewidth}{0.4pt}
   \renewcommand{\footrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \footrulewidth\hfill}}
-  \fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}}
+  \fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}\enspace{\color{GRMuted}\textperiodcentered}\enspace{\fontsize{7.2}{9}\selectfont\color{GRMuted}Independent research; not affiliated with or endorsed by Google LLC or Google DeepMind.}}
   \fancyfoot[R]{\sffamily\footnotesize\color{GRSlate}\thepage}
 }
 
-% --- Google Research 4-Color Spectrum Hairline + Left-Aligned Editorial Masthead ---
+% --- 4-Color Spectrum Hairline + Left-Aligned Editorial Masthead ---
 \newcommand{\jdMakeTitle}{%
   \thispagestyle{jdplain}%
   \vspace*{-0.34in}%
@@ -222,7 +222,7 @@
   \par\vspace{7pt}%
 }
 
-% --- Signature Shaded Abstract Card (Google Research Mist + Blue Accent Bar) ---
+% --- Signature Shaded Abstract Card (Mist + Blue Accent Bar) ---
 \newtcolorbox{jdabstract}{
   enhanced,
   breakable,
@@ -242,7 +242,7 @@
   before upper={\setlength{\parskip}{3.5pt}\noindent{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{GRBlue}ABSTRACT}\par\vspace{3pt}}
 }
 
-% --- 4-Column Executive KPI Strip (Google Research Glanceable Summary) ---
+% --- 4-Column Executive KPI Strip (Glanceable Summary) ---
 \newcommand{\jdkpicard}[2]{%
   \begin{minipage}[t]{0.233\textwidth}%
     \begin{tcolorbox}[
@@ -362,7 +362,7 @@
   {\sffamily\bfseries\color{AnthroClay}Remark~\thejdrem\if\relax\detokenize{#1}\relax.\else\ (#1).\fi}\enspace%
 }{\end{tcolorbox}}
 
-% --- Anthropic-Inspired Editorial Callout (Warm Ivory + Clay Bar for Honest Boundaries / Takeaways) ---
+% --- Editorial Callout (Warm Ivory + Clay Bar for Honest Boundaries / Takeaways) ---
 \newenvironment{jdcallout}[2][AnthroClay]{%
   \begin{tcolorbox}[
     enhanced,

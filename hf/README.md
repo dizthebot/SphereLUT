@@ -75,3 +75,5 @@ Verify downloads against `SHA256SUMS.txt` (in addition to the built-in `--verify
 ## License & Attribution
 
 These quantized checkpoints are derived from `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Qwen Team, Apache-2.0) and are redistributed under **Apache-2.0**. Please also cite the SphereLUT repository and the original Qwen2.5 technical report (`arXiv:2412.15115`).
+
+**Affiliation Disclaimer:** This work is independent research by Jordan D. Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc. Any references to Gemini or Google products denote third-party tools used or evaluated; all trademarks belong to their respective owners.
