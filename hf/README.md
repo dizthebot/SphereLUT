@@ -1,8 +1,7 @@
 ---
 license: apache-2.0
-base_model:
-  - Qwen/Qwen2.5-7B
-  - Qwen/Qwen2.5-3B
+base_model: Qwen/Qwen2.5-7B
+base_model_relation: quantized
 tags:
   - quantization
   - vector-quantization
@@ -11,6 +10,8 @@ tags:
   - spherelut
   - kerdock
   - qwen2.5
+  - qwen2.5-7b
+  - qwen2.5-3b
   - qat
   - cuda
   - avx512
