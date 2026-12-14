@@ -10,7 +10,9 @@
   <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
+  <a href="https://jordanendres.com/papers/spherelut.pdf"><img src="https://img.shields.io/badge/Preprint_PDF-8_Pages-0F9D58?style=flat-square" alt="8-Page Preprint PDF"></a>
   <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5"><img src="https://img.shields.io/badge/HuggingFace-SphereLUT--Qwen2.5-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/discussions"><img src="https://img.shields.io/badge/GitHub-Discussions-7472FE?style=flat-square" alt="GitHub Discussions"></a><br>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/Code-MIT%20%7C%20Apache--2.0-01AD57?style=flat-square" alt="MIT or Apache-2.0"></a>
   <a href="LICENSE-DATA-CC0"><img src="https://img.shields.io/badge/Data-CC0--1.0-7472FE?style=flat-square" alt="CC0-1.0"></a>
   <a href="LICENSE-PAPER-CCBY4"><img src="https://img.shields.io/badge/Paper-CC--BY--4.0-E5A000?style=flat-square" alt="CC-BY-4.0"></a>
@@ -70,9 +72,11 @@ All measurements are quiescent medians of 5 repeats (`--tg 128 --pp 512`) on RTX
 
 ## Quickstart
 
-### 1. Build the Standalone Zero-Python C++20 Runtime
+### 1. Download Prebuilt Binaries (Recommended) or Build from Source
 
-**Linux / macOS (CMake — portable C++20 scalar by default, or AVX-512 with `-DSPHERELUT_NATIVE=ON` / `-DSPHERELUT_AVX512=ON`):**
+Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 8-page PDF preprint are attached directly to the [**`v1.0.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0).
+
+Or build from source (**Linux / macOS** CMake — portable C++20 scalar by default, or AVX-512 with `-DSPHERELUT_NATIVE=ON` / `-DSPHERELUT_AVX512=ON`):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_NATIVE=ON

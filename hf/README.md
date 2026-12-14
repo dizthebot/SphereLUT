@@ -21,8 +21,12 @@ library_name: spherelut
 
 # SphereLUT-Qwen2.5 (Stage 5.2 QAT `.slm` v1 Checkpoints)
 
+![SphereLUT v1.0.0 GPU & CPU Pareto Frontier vs llama.cpp](./spherelut_pareto_launch.png)
+
 Pre-quantized, SHA-256-verified `.slm` v1 checkpoints for **[SphereLUT & Dual-Bent K(4)](https://github.com/inSeas0n/SphereLUT)** — a dequantization-free lattice-native LLM runtime targeting NVIDIA `sm_89` CUDA and Zen 5 AVX-512 (with portable C++20 scalar fallback).
 
+- **Prebuilt Windows / Linux x64 Binaries (`v1.0.0`):** [GitHub Releases (`v1.0.0`)](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0)
+- **8-Page Technical Preprint (PDF):** [jordanendres.com/papers/spherelut.pdf](https://jordanendres.com/papers/spherelut.pdf) ([Citation Page](https://jordanendres.com/papers/spherelut))
 - **Code, Runtime & Lean 4.36.0 Proofs:** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
 - **Zenodo Archival DOI (`v1.0.0`):** [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961) (Concept: [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960))
 - **Interactive Benchmarks & Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
@@ -46,20 +50,15 @@ All 5 `.slm` binaries include full-file embedded SHA-256 verification headers, `
 ## Quickstart
 
 ```bash
-# 1. Clone and build standalone C++20 runtime (zero Python runtime dependency)
-git clone https://github.com/inSeas0n/SphereLUT.git
-cd SphereLUT
-# Linux / macOS:
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_NATIVE=ON
-cmake --build build -j 4
-# Windows (MSVC 2022):
-# pwsh -NoLogo -NoProfile -NonInteractive -File runtime/build_runtime.ps1
+# 1. Download a prebuilt Windows/Linux x64 binary from GitHub Releases (v1.0.0):
+#    https://github.com/inSeas0n/SphereLUT/releases/tag/v1.0.0
+#    (or build from source via CMake: git clone https://github.com/inSeas0n/SphereLUT.git)
 
 # 2. Download a checkpoint from this repository (e.g. 7B 4x K(4) 2.0625 bpd)
 hf download jdendres93/SphereLUT-Qwen2.5 qwen25_7b_k4_4st_2.06b_qat.slm --local-dir ./models
 
 # 3. Verify SHA-256 and run zero-Python inference directly by token IDs
-./build/spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
+./spherelut-cli --model ./models/qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
   --prompt-ids 151644,8948,198,2610 --n-predict 128
 
