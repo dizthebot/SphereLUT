@@ -29,7 +29,7 @@ Pre-quantized, SHA-256-verified `.slm` v1 checkpoints + `tokenizer.json` for **[
 - **Prebuilt Windows / Linux x64 Binaries (`v1.1.0`):** [GitHub Releases (`v1.1.0`)](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0)
 - **8-Page Technical Preprint (PDF):** [jordanendres.com/papers/spherelut.pdf](https://jordanendres.com/papers/spherelut.pdf) ([Citation Page](https://jordanendres.com/papers/spherelut))
 - **Code, Runtime & Lean 4.36.0 Proofs:** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
-- **Zenodo Archival DOI (Concept — latest version):** [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960) (`v1.0.0`: [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961))
+- **Zenodo Archival DOI (`v1.1.0`):** [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077) (Concept: [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960))
 - **Interactive Benchmarks & Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
 - **Derived Base Models:** `Qwen/Qwen2.5-7B` and `Qwen/Qwen2.5-3B` (Apache-2.0; strictly base checkpoints, never `-Instruct`)
 - **Author:** Jordan D. Endres ([ORCID 0009-0007-1081-324X](https://orcid.org/0009-0007-1081-324X))
