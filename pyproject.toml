@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spherelut"
-version = "1.0.0"
+version = "1.1.0"
 description = "SphereLUT & Dual-Bent K(4): Dequantization-free lattice-native LLM runtime (CUDA sm_89 + AVX-512), Sparse-Logit Group STE QAT, and Lean 4.36.0 proofs"
 readme = "README.md"
 license = "MIT OR Apache-2.0"

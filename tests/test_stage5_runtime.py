@@ -27,19 +27,38 @@ from lattice_llm.quantizers import load_or_train_multishell
 from lattice_llm.streaming_7b import fast_kronecker_hadamard
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CLI_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-cli.exe"
-BENCH_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-bench.exe"
+_EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def _resolve_runtime_bin(name: str, env_key: str) -> Path:
+    if env_p := os.environ.get(env_key):
+        return Path(env_p)
+    for base in (REPO_ROOT / "runtime" / "build", REPO_ROOT / "build", REPO_ROOT / "build" / "Release"):
+        cand = base / f"{name}{_EXE_SUFFIX}"
+        if cand.is_file():
+            return cand
+    return REPO_ROOT / "runtime" / "build" / f"{name}{_EXE_SUFFIX}"
+
+
+CLI_EXE = _resolve_runtime_bin("spherelut-cli", "SPHERELUT_CLI_BIN")
+BENCH_EXE = _resolve_runtime_bin("spherelut-bench", "SPHERELUT_BENCH_BIN")
 EXPORTER_PY = REPO_ROOT / "scripts" / "export_slm_checkpoint.py"
 
 
-def _bare_windows_env() -> dict[str, str]:
-    """Strict zero-Python Windows environment proving zero runtime Python/venv dependency."""
+def _bare_env() -> dict[str, str]:
+    """Strict zero-Python environment proving zero runtime Python/venv dependency."""
+    if os.name == "nt":
+        return {
+            "PATH": r"C:\Windows\System32;C:\Windows",
+            "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+            "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""),
+            "TEMP": os.environ.get("TEMP", r"C:\Windows\Temp"),
+            "TMP": os.environ.get("TMP", r"C:\Windows\Temp"),
+        }
     return {
-        "PATH": r"C:\Windows\System32;C:\Windows",
-        "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
-        "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""),
-        "TEMP": os.environ.get("TEMP", r"C:\Windows\Temp"),
-        "TMP": os.environ.get("TMP", r"C:\Windows\Temp"),
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     }
 
 
@@ -50,7 +69,7 @@ def _run_bare(exe: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=_bare_windows_env(),
+        env=_bare_env(),
         check=False,
     )
 
@@ -270,10 +289,13 @@ def _export_slm(ckpt_dir: Path, slm_path: Path, *, with_mips: bool = True, with_
 
 def test_binaries_present_and_nvrtc_compile_only_bare_env() -> None:
     """Verify compiled standalone C++20 executables exist and NVRTC sm_89 compiles with zero Python & zero GPU alloc."""
-    assert CLI_EXE.is_file(), f"Missing {CLI_EXE}; run runtime/build_runtime.ps1"
-    assert BENCH_EXE.is_file(), f"Missing {BENCH_EXE}; run runtime/build_runtime.ps1"
+    assert CLI_EXE.is_file(), f"Missing {CLI_EXE}; build with runtime/build_runtime.ps1 or cmake --build build"
+    assert BENCH_EXE.is_file(), f"Missing {BENCH_EXE}; build with runtime/build_runtime.ps1 or cmake --build build"
 
     proc = _run_bare(CLI_EXE, ["--compile-only"])
+    if proc.returncode != 0 and os.name != "nt" and os.environ.get("SPHERELUT_REQUIRE_NVRTC", "0") != "1":
+        if "libnvrtc" in proc.stderr.lower():
+            pytest.skip("libnvrtc.so not installed on CPU-only POSIX runner")
     assert proc.returncode == 0, f"--compile-only failed in bare env:\n{proc.stderr}\n{proc.stdout}"
     data = json.loads(proc.stdout)
     assert data["status"] == "ok"
@@ -563,6 +585,89 @@ def test_real_3b_layer0_parity_if_exported() -> None:
             assert cos >= 0.99999, f"Layer0 {pshort} cosine={cos} < 0.99999"
 
 
+def _byte_level_vocab_256() -> tuple[dict[str, int], dict[int, str]]:
+    """Build the 256-entry GPT-2/Qwen2.5 byte-level BPE base vocabulary."""
+    vocab: dict[str, int] = {}
+    byte_to_ch: dict[int, str] = {}
+    direct = set(range(33, 127)) | set(range(161, 173)) | set(range(174, 256))
+    extra = 256
+    for b in range(256):
+        cp = b if b in direct else extra
+        if b not in direct:
+            extra += 1
+        ch = chr(cp)
+        vocab[ch] = b
+        byte_to_ch[b] = ch
+    return vocab, byte_to_ch
+
+
+def test_v110_bpe_tokenizer_synthetic_offline(tmp_path: Path) -> None:
+    """Verify C++20 BPE merges, Qwen2.5 pre-tokenizer splits, special tokens, and UTF-8 round-trip offline."""
+    vocab, byte_to_ch = _byte_level_vocab_256()
+    sp = byte_to_ch[0x20]
+    merges: list[str] = [
+        "H e",
+        "He l",
+        "Hel l",
+        "Hell o",
+        f"{sp} w",
+        f"{sp}w o",
+        f"{sp}wo r",
+        f"{sp}wor l",
+        f"{sp}worl d",
+        "' m",
+        "4 2",
+    ]
+    next_id = 256
+    for m in merges:
+        a, b = m.split(" ")
+        vocab[a + b] = next_id
+        next_id += 1
+    im_start_id = next_id
+    im_end_id = next_id + 1
+
+    tok_path = tmp_path / "synthetic_bpe_tokenizer.json"
+    tok_path.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "added_tokens": [
+                    {"id": im_start_id, "content": "<|im_start|>", "special": True},
+                    {"id": im_end_id, "content": "<|im_end|>", "special": True},
+                ],
+                "model": {"type": "BPE", "vocab": vocab, "merges": merges},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    cases: list[tuple[str, list[int]]] = [
+        ("", []),
+        ("Hello world", [vocab["Hello"], vocab[f"{sp}world"]]),
+        ("I'm 42", [ord("I"), vocab["'m"], 0x20, ord("4"), ord("2")]),
+        ("<|im_start|>Hello<|im_end|>\n", [im_start_id, vocab["Hello"], im_end_id, 0x0A]),
+        ("café 🚀\r\n", list("café 🚀\r\n".encode("utf-8"))),
+    ]
+    payload = "\n".join(json.dumps(text, ensure_ascii=False) for text, _ in cases) + "\n"
+    proc = subprocess.run(
+        [str(CLI_EXE), "--tokenize-stdin", "--tokenizer", str(tok_path)],
+        input=payload,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=_bare_env(),
+        check=False,
+    )
+    assert proc.returncode == 0, f"Synthetic BPE tokenizer failed:\n{proc.stderr}"
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == len(cases)
+    for (text, expected_ids), ln in zip(cases, lines, strict=True):
+        got = json.loads(ln)
+        assert got["ids"] == expected_ids, f"ID mismatch on {text!r}: got={got['ids']} exp={expected_ids}"
+        assert got["decoded"] == text, f"Decode mismatch on {text!r}"
+
+
 def test_v110_bpe_tokenizer_exact_parity() -> None:
     """Verify zero-dependency C++20 BPE tokenizer matches HF Qwen2.5 AutoTokenizer 100% on edge cases."""
     from huggingface_hub import snapshot_download
@@ -595,7 +700,7 @@ def test_v110_bpe_tokenizer_exact_parity() -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=_bare_windows_env(),
+        env=_bare_env(),
         check=False,
     )
     assert proc.returncode == 0, f"Tokenizer failed:\n{proc.stderr}"
@@ -710,14 +815,7 @@ def test_v110_openai_http_server_smoke(tmp_path: Path) -> None:
     _export_slm(ckpt_dir, slm_path, with_mips=False, with_kvhist=False)
 
     # Build a minimal valid byte-level BPE tokenizer.json matching vocab_size=256
-    vocab: dict[str, int] = {}
-    direct = set(range(33, 127)) | set(range(161, 173)) | set(range(174, 256))
-    extra = 256
-    for b in range(256):
-        cp = b if b in direct else extra
-        if b not in direct:
-            extra += 1
-        vocab[chr(cp)] = b
+    vocab, _ = _byte_level_vocab_256()
     tok_path = tmp_path / "tokenizer.json"
     tok_path.write_text(
         json.dumps(
@@ -757,7 +855,7 @@ def test_v110_openai_http_server_smoke(tmp_path: Path) -> None:
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-        env=_bare_windows_env(),
+        env=_bare_env(),
     )
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
