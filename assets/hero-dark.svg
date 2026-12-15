@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="spherelut-hero-dark-t spherelut-hero-dark-d">
-  <title id="spherelut-hero-dark-t">SphereLUT &amp; Dual-Bent K(4)</title>
-  <desc id="spherelut-hero-dark-d">Dequantization-Free Lattice-Native LLM Runtime · Sparse-Logit Group STE QAT · 56B Dual-Bent Algebra</desc>
+  <title id="spherelut-hero-dark-t">SphereLUT v2 · SpecGrammarLUT</title>
+  <desc id="spherelut-hero-dark-d">0-Mul K(4) Lattice LLM · Speculative Pairing · Canonical-BPE Byte-DFA JSON/CRANE · 56B Dual-Bent</desc>
   <defs>
     <linearGradient id="spherelut-hero-dark-crown" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#4C96FF"/>
@@ -60,39 +60,39 @@
     <path d="M -6.5 0 A 6.5 6.5 0 0 1 0 -6.5" fill="none" stroke="#34A853" stroke-width="2.7"/>
     <circle cx="0" cy="0" r="3.0" fill="#141619"/>
   </g>
-  <text x="230" y="46.5" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" font-weight="700" letter-spacing="0.95" fill="#8EBCFF">ZERO-PYTHON C++20 · CUDA SM_89 + AVX-512 · LEAN 4.36.0 · v1.1.0</text>
-  <text x="204" y="88" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5" fill="#F0F2F5">SphereLUT &amp; Dual-Bent K(4)</text>
-  <text x="204" y="116" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#C7CDD6">Dequantization-Free Lattice-Native LLM Runtime · Sparse-Logit Group STE QAT · 56B Dual-Bent Algebra</text>
+  <text x="230" y="46.5" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" font-weight="700" letter-spacing="0.95" fill="#8EBCFF">ZERO-PYTHON C++20 · CUDA SM_89 + AVX-512 · LEAN 4.36.0 · v2.0.0</text>
+  <text x="204" y="88" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5" fill="#F0F2F5">SphereLUT v2 · SpecGrammarLUT</text>
+  <text x="204" y="116" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#C7CDD6">0-Mul K(4) Lattice LLM · Speculative Pairing · Canonical-BPE Byte-DFA JSON/CRANE · 56B Dual-Bent</text>
   <g transform="translate(204.0,152.0)">
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
     <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#1CD173" opacity="0.9"/>
     <circle cx="17" cy="19" r="4" fill="#1CD173"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">304.9 tok/s 7B GPU</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#6FE8B0">249.2 @ 2.06b · 2.23x Q4_K_M</text>
+    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">260.8 tok/s JSON</text>
+    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#6FE8B0">3.12–3.64× llama.cpp · 50/50</text>
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#245E46" stroke-width="0.6" opacity="0.55"/>
   </g>
   <g transform="translate(450.0,152.0)">
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
     <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#4C96FF" opacity="0.9"/>
     <circle cx="17" cy="19" r="4" fill="#4C96FF"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">72.6 / 39.7 tok/s CPU</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#8EBCFF">3B / 7B 8T Zen 5 AVX-512</text>
+    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">304.9 tok/s 7B GPU</text>
+    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#8EBCFF">236.8 spec · 72.6/39.7 CPU</text>
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#2E4E80" stroke-width="0.6" opacity="0.55"/>
   </g>
   <g transform="translate(696.0,152.0)">
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
     <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#8D8BFF" opacity="0.9"/>
     <circle cx="17" cy="19" r="4" fill="#8D8BFF"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">16/16 Exact Parity</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#BCB9FF">128/128 greedy · cos=1.00000000</text>
+    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">+90.6 pp CRANE</text>
+    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#BCB9FF">6.25% -&gt; 96.88% · 0 mismatch</text>
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#424087" stroke-width="0.6" opacity="0.55"/>
   </g>
   <g transform="translate(942.0,152.0)">
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
     <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#FFD22E" opacity="0.9"/>
     <circle cx="17" cy="19" r="4" fill="#FFD22E"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">11 Lean 4 Thms</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#FFE074">Init-only · 0 sorry · 2 Neg</text>
+    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">20 Lean 4 Thms</text>
+    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#FFE074">Init/Std · 0 sorry · 4 Neg</text>
     <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#6B561B" stroke-width="0.6" opacity="0.55"/>
   </g>
 </svg>

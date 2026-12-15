@@ -18,7 +18,7 @@
 \jdRunningTitle{SphereLUT v2.0.0 (\texttt{SpecGrammarLUT}): Lattice-Native LLM \& Verified Constrained Decoding}
 \jdTitle{SphereLUT and \texttt{SpecGrammarLUT}: Dequantization-Free $K(4)$ Lattice-Native LLM Inference, Speculative Pairing, Canonical-BPE Constrained Decoding, and Lean~4 Formal Verification}
 \jdRepo{https://github.com/inSeas0n/SphereLUT}{github.com/inSeas0n/SphereLUT}
-\jdDoi{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}
+\jdDoi{https://doi.org/10.5281/zenodo.25228920}{10.5281/zenodo.25228920}
 \jdWeb{https://jordanendres.com/spherelut}{jordanendres.com/spherelut}
 
 \begin{document}
@@ -299,7 +299,7 @@ We document four remaining v2.0.0 boundaries transparently:
 
 \section{Reproducibility, Licensing, and AI Disclosure}
 
-All source code, C++20/CUDA/AVX-512 runtime kernels, 20 Lean~4.36.0 proofs + 4 negative controls, trained codebooks, and raw Stage~0--6 + v2.0.0 JSON scorecards are archived at \url{https://github.com/inSeas0n/SphereLUT} (Zenodo Concept DOI \href{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}). Six verified \texttt{.slm} checkpoints (five Stage~5.2 QAT 7B/3B + the \texttt{0.6977~GiB} distilled \texttt{Qwen2.5-0.5B 8x~K(4)} draft) plus \texttt{tokenizer.json} derived from Apache-2.0 Qwen2.5 models are published on HuggingFace Hub (\url{https://huggingface.co/jdendres93/SphereLUT-Qwen2.5}). Code, runtime, and Lean~4 proofs are dual-licensed MIT or Apache-2.0; trained codebooks and benchmark tables are CC0-1.0; this manuscript is CC-BY-4.0; derived Qwen2.5 \texttt{.slm} checkpoints carry Apache-2.0.
+All source code, C++20/CUDA/AVX-512 runtime kernels, 20 Lean~4.36.0 proofs + 4 negative controls, trained codebooks, and raw Stage~0--6 + v2.0.0 JSON scorecards are archived at \url{https://github.com/inSeas0n/SphereLUT} (Zenodo `v2.0.0` DOI \href{https://doi.org/10.5281/zenodo.25228920}{10.5281/zenodo.25228920}; Concept DOI \href{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}). Six verified \texttt{.slm} checkpoints (five Stage~5.2 QAT 7B/3B + the \texttt{0.6977~GiB} distilled \texttt{Qwen2.5-0.5B 8x~K(4)} draft) plus \texttt{tokenizer.json} derived from Apache-2.0 Qwen2.5 models are published on HuggingFace Hub (\url{https://huggingface.co/jdendres93/SphereLUT-Qwen2.5}). Code, runtime, and Lean~4 proofs are dual-licensed MIT or Apache-2.0; trained codebooks and benchmark tables are CC0-1.0; this manuscript is CC-BY-4.0; derived Qwen2.5 \texttt{.slm} checkpoints carry Apache-2.0.
 
 \paragraph{AI Assistance \& Affiliation Disclaimer.}
 Gemini~4 Neon~xHigh assisted with implementation scaffolding, kernel engineering, Lean~4 proof structuring, and manuscript drafting. All mathematical derivations, Lean~4.36.0 kernel proofs, parity gates, and empirical benchmarks were independently executed and verified by the author. This work is independent research by Jordan~D.\ Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc.; any references to Gemini or Google products denote third-party tools used or evaluated, and all trademarks belong to their respective owners.

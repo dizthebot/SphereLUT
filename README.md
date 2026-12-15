@@ -6,7 +6,8 @@
 
 <p align="center">
   <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v2.0.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v2.0.0"></a>
-  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-01AD57?style=flat-square" alt="Zenodo Concept DOI"></a>
+  <a href="https://doi.org/10.5281/zenodo.25228920"><img src="https://img.shields.io/badge/v2.0.0_DOI-10.5281%2Fzenodo.25228920-01AD57?style=flat-square" alt="Zenodo v2.0.0 DOI"></a>
+  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
   <a href="https://jordanendres.com/papers/spherelut.pdf"><img src="https://img.shields.io/badge/Preprint_PDF-9_Pages-0F9D58?style=flat-square" alt="9-Page Preprint PDF"></a>
@@ -202,6 +203,6 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 ## Licensing, Citation & AI Disclosure
 
 - **Hybrid Licensing**: Code, runtime, tests, and Lean 4 proofs are dual-licensed under [`LICENSE-MIT`](LICENSE-MIT) or [`LICENSE-APACHE`](LICENSE-APACHE). Trained codebooks and benchmark datasets in `results/` are dedicated under [`LICENSE-DATA-CC0`](LICENSE-DATA-CC0) (`CC0-1.0`). The technical manuscript in `paper/` is licensed under [`LICENSE-PAPER-CCBY4`](LICENSE-PAPER-CCBY4) (`CC-BY-4.0`). Derived Qwen2.5 `.slm` checkpoints on HuggingFace carry `Apache-2.0`.
-- **Citation**: Archived on Zenodo (Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077), `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
+- **Citation**: Archived on Zenodo (`v2.0.0` DOI [`10.5281/zenodo.25228920`](https://doi.org/10.5281/zenodo.25228920); Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077), `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
 - **AI Assistance Disclosure**: Gemini 4 Neon xHigh assisted with implementation scaffolding, kernel engineering, Lean 4 proof structuring, and manuscript drafting. All mathematical derivations, Lean 4.36.0 kernel proofs, parity verifications, and empirical benchmarks remain human-verified by Jordan D. Endres.
 - **Affiliation Disclaimer**: This work is independent research by Jordan D. Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc. Any references to Gemini or Google products denote third-party tools used or evaluated; all trademarks belong to their respective owners.
