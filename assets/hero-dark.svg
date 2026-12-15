@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-labelledby="spherelut-hero-dark-t spherelut-hero-dark-d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 412" width="900" height="412" role="img" aria-labelledby="spherelut-hero-dark-t spherelut-hero-dark-d">
   <title id="spherelut-hero-dark-t">SphereLUT v2 · SpecGrammarLUT</title>
   <desc id="spherelut-hero-dark-d">0-Mul K(4) Lattice LLM · Speculative Pairing · Canonical-BPE Byte-DFA JSON/CRANE · 56B Dual-Bent</desc>
   <defs>
@@ -12,7 +12,7 @@
       <stop offset="100%" stop-color="#79C7FF"/>
     </linearGradient>
     <clipPath id="spherelut-hero-dark-card-clip">
-      <rect x="8" y="8" width="1184" height="224" rx="18"/>
+      <rect x="8" y="8" width="884" height="396" rx="20"/>
     </clipPath>
     <radialGradient id="spherelut-hero-dark-glow" cx="50%" cy="0%" r="72%">
       <stop offset="0%" stop-color="#4C96FF" stop-opacity="0.16"/>
@@ -25,74 +25,67 @@
       <stop offset="100%" stop-color="#070912"/>
     </radialGradient>
   </defs>
-  <rect x="8" y="8" width="1184" height="224" rx="18" fill="#141619" stroke="#2C313C" stroke-width="1.2"/>
+  <rect x="8" y="8" width="884" height="396" rx="20" fill="#141619" stroke="#2C313C" stroke-width="1.2"/>
   <g clip-path="url(#spherelut-hero-dark-card-clip)">
-    <rect x="8" y="8" width="1184" height="224" fill="url(#spherelut-hero-dark-glow)"/>
-    <rect x="8" y="8" width="1184" height="4" fill="url(#spherelut-hero-dark-crown)"/>
+    <rect x="8" y="8" width="884" height="396" fill="url(#spherelut-hero-dark-glow)"/>
+    <rect x="8" y="8" width="884" height="4" fill="url(#spherelut-hero-dark-crown)"/>
   </g>
   <g>
-    <circle cx="104.0" cy="122.0" r="68.0" fill="url(#spherelut-hero-dark-emb-bg)" stroke="#3B5199" stroke-width="2.5"/>
-    <circle cx="104.0" cy="122.0" r="46.2" fill="none" stroke="#4C96FF" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.55"/>
-    <circle cx="104.0" cy="122.0" r="24.5" fill="none" stroke="#1CD173" stroke-width="1.3" opacity="0.50"/>
-    <line x1="104.0" y1="105.7" x2="104.0" y2="75.8" stroke="#4C96FF" stroke-width="2.1" opacity="0.78"/>
-    <line x1="115.5" y1="110.5" x2="136.7" y2="89.3" stroke="#1CD173" stroke-width="2.1" opacity="0.78"/>
-    <line x1="120.3" y1="122.0" x2="150.2" y2="122.0" stroke="#8D8BFF" stroke-width="2.1" opacity="0.78"/>
-    <line x1="115.5" y1="133.5" x2="136.7" y2="154.7" stroke="#FFD22E" stroke-width="2.1" opacity="0.78"/>
-    <line x1="104.0" y1="138.3" x2="104.0" y2="168.2" stroke="#38C9AA" stroke-width="2.1" opacity="0.78"/>
-    <line x1="92.5" y1="133.5" x2="71.3" y2="154.7" stroke="#FF785A" stroke-width="2.1" opacity="0.78"/>
-    <line x1="87.7" y1="122.0" x2="57.8" y2="122.0" stroke="#4C96FF" stroke-width="2.1" opacity="0.78"/>
-    <line x1="92.5" y1="110.5" x2="71.3" y2="89.3" stroke="#1CD173" stroke-width="2.1" opacity="0.78"/>
-    <circle cx="104.0" cy="75.8" r="5.0" fill="#4C96FF" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="136.7" cy="89.3" r="5.0" fill="#1CD173" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="150.2" cy="122.0" r="5.0" fill="#8D8BFF" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="136.7" cy="154.7" r="5.0" fill="#FFD22E" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="104.0" cy="168.2" r="5.0" fill="#38C9AA" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="71.3" cy="154.7" r="5.0" fill="#FF785A" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="57.8" cy="122.0" r="5.0" fill="#4C96FF" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="71.3" cy="89.3" r="5.0" fill="#1CD173" stroke="#FFFFFF" stroke-width="1.2"/>
-    <circle cx="104.0" cy="122.0" r="14" fill="#FFD22E" fill-opacity="0.22"/>
-    <circle cx="104.0" cy="122.0" r="8.2" fill="#FFD22E" stroke="#FFFFFF" stroke-width="2"/>
+    <circle cx="104.0" cy="110.0" r="66.0" fill="url(#spherelut-hero-dark-emb-bg)" stroke="#3B5199" stroke-width="2.5"/>
+    <circle cx="104.0" cy="110.0" r="44.9" fill="none" stroke="#4C96FF" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.55"/>
+    <circle cx="104.0" cy="110.0" r="23.8" fill="none" stroke="#1CD173" stroke-width="1.3" opacity="0.50"/>
+    <line x1="104.0" y1="94.2" x2="104.0" y2="65.1" stroke="#4C96FF" stroke-width="2.1" opacity="0.78"/>
+    <line x1="115.2" y1="98.8" x2="135.7" y2="78.3" stroke="#1CD173" stroke-width="2.1" opacity="0.78"/>
+    <line x1="119.8" y1="110.0" x2="148.9" y2="110.0" stroke="#8D8BFF" stroke-width="2.1" opacity="0.78"/>
+    <line x1="115.2" y1="121.2" x2="135.7" y2="141.7" stroke="#FFD22E" stroke-width="2.1" opacity="0.78"/>
+    <line x1="104.0" y1="125.8" x2="104.0" y2="154.9" stroke="#38C9AA" stroke-width="2.1" opacity="0.78"/>
+    <line x1="92.8" y1="121.2" x2="72.3" y2="141.7" stroke="#FF785A" stroke-width="2.1" opacity="0.78"/>
+    <line x1="88.2" y1="110.0" x2="59.1" y2="110.0" stroke="#4C96FF" stroke-width="2.1" opacity="0.78"/>
+    <line x1="92.8" y1="98.8" x2="72.3" y2="78.3" stroke="#1CD173" stroke-width="2.1" opacity="0.78"/>
+    <circle cx="104.0" cy="65.1" r="5.0" fill="#4C96FF" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="135.7" cy="78.3" r="5.0" fill="#1CD173" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="148.9" cy="110.0" r="5.0" fill="#8D8BFF" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="135.7" cy="141.7" r="5.0" fill="#FFD22E" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="104.0" cy="154.9" r="5.0" fill="#38C9AA" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="72.3" cy="141.7" r="5.0" fill="#FF785A" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="59.1" cy="110.0" r="5.0" fill="#4C96FF" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="72.3" cy="78.3" r="5.0" fill="#1CD173" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="104.0" cy="110.0" r="14" fill="#FFD22E" fill-opacity="0.22"/>
+    <circle cx="104.0" cy="110.0" r="8.2" fill="#FFD22E" stroke="#FFFFFF" stroke-width="2"/>
   </g>
-  <g transform="translate(214.0,42.0)">
-    <path d="M 0 -6.5 A 6.5 6.5 0 0 1 6.5 0" fill="none" stroke="#4285F4" stroke-width="2.7"/>
-    <path d="M 6.5 0 A 6.5 6.5 0 0 1 0 6.5" fill="none" stroke="#EA4335" stroke-width="2.7"/>
-    <path d="M 0 6.5 A 6.5 6.5 0 0 1 -6.5 0" fill="none" stroke="#FBBC04" stroke-width="2.7"/>
-    <path d="M -6.5 0 A 6.5 6.5 0 0 1 0 -6.5" fill="none" stroke="#34A853" stroke-width="2.7"/>
-    <circle cx="0" cy="0" r="3.0" fill="#141619"/>
+  <g transform="translate(208.0,50.0)">
+    <path d="M 0 -8.0 A 8.0 8.0 0 0 1 8.0 0" fill="none" stroke="#4285F4" stroke-width="3.4"/>
+    <path d="M 8.0 0 A 8.0 8.0 0 0 1 0 8.0" fill="none" stroke="#EA4335" stroke-width="3.4"/>
+    <path d="M 0 8.0 A 8.0 8.0 0 0 1 -8.0 0" fill="none" stroke="#FBBC04" stroke-width="3.4"/>
+    <path d="M -8.0 0 A 8.0 8.0 0 0 1 0 -8.0" fill="none" stroke="#34A853" stroke-width="3.4"/>
+    <circle cx="0" cy="0" r="3.7" fill="#141619"/>
   </g>
-  <text x="230" y="46.5" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" font-weight="700" letter-spacing="0.95" fill="#8EBCFF">ZERO-PYTHON C++20 · CUDA SM_89 + AVX-512 · LEAN 4.36.0 · v2.0.0</text>
-  <text x="204" y="88" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5" fill="#F0F2F5">SphereLUT v2 · SpecGrammarLUT</text>
-  <text x="204" y="116" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#C7CDD6">0-Mul K(4) Lattice LLM · Speculative Pairing · Canonical-BPE Byte-DFA JSON/CRANE · 56B Dual-Bent</text>
-  <g transform="translate(204.0,152.0)">
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
-    <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#1CD173" opacity="0.9"/>
-    <circle cx="17" cy="19" r="4" fill="#1CD173"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">260.8 tok/s JSON</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#6FE8B0">3.12–3.64× llama.cpp · 50/50</text>
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#245E46" stroke-width="0.6" opacity="0.55"/>
+  <text x="226" y="55.5" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.2" font-weight="700" letter-spacing="0.7" fill="#8EBCFF">ZERO-PYTHON C++20 · CUDA SM_89 · AVX-512 · v2.0.0</text>
+  <text x="198" y="106" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="-0.6" fill="#F0F2F5">SphereLUT v2 · SpecGrammarLUT</text>
+  <text x="198" y="139" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500" fill="#C7CDD6">0-Mul K(4) Lattice LLM · Speculative Pairing</text>
+  <text x="198" y="166" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500" fill="#C7CDD6">Canonical-BPE Byte-DFA JSON/CRANE · 56B Dual-Bent</text>
+  <g transform="translate(32.0,200.0)">
+    <rect x="0" y="0" width="410" height="84" rx="14" fill="#1A1C20" stroke="#245E46" stroke-width="1.2"/>
+    <rect x="14" y="16" width="5" height="52" rx="2.5" fill="#1CD173"/>
+    <text x="32" y="40" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#F0F2F5">260.8 tok/s JSON</text>
+    <text x="32" y="66" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#6FE8B0">3.12–3.64× llama.cpp · 50/50 schemas</text>
   </g>
-  <g transform="translate(450.0,152.0)">
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
-    <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#4C96FF" opacity="0.9"/>
-    <circle cx="17" cy="19" r="4" fill="#4C96FF"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">304.9 tok/s 7B GPU</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#8EBCFF">236.8 spec · 72.6/39.7 CPU</text>
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#2E4E80" stroke-width="0.6" opacity="0.55"/>
+  <g transform="translate(458.0,200.0)">
+    <rect x="0" y="0" width="410" height="84" rx="14" fill="#1A1C20" stroke="#2E4E80" stroke-width="1.2"/>
+    <rect x="14" y="16" width="5" height="52" rx="2.5" fill="#4C96FF"/>
+    <text x="32" y="40" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#F0F2F5">304.9 tok/s 7B GPU</text>
+    <text x="32" y="66" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#8EBCFF">236.8 spec · 72.6 / 39.7 tok/s CPU</text>
   </g>
-  <g transform="translate(696.0,152.0)">
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
-    <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#8D8BFF" opacity="0.9"/>
-    <circle cx="17" cy="19" r="4" fill="#8D8BFF"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">+90.6 pp CRANE</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#BCB9FF">6.25% -&gt; 96.88% · 0 mismatch</text>
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#424087" stroke-width="0.6" opacity="0.55"/>
+  <g transform="translate(32.0,298.0)">
+    <rect x="0" y="0" width="410" height="84" rx="14" fill="#1A1C20" stroke="#424087" stroke-width="1.2"/>
+    <rect x="14" y="16" width="5" height="52" rx="2.5" fill="#8D8BFF"/>
+    <text x="32" y="40" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#F0F2F5">+90.6 pp CRANE</text>
+    <text x="32" y="66" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#BCB9FF">6.25% → 96.88% · 0 greedy mismatches</text>
   </g>
-  <g transform="translate(942.0,152.0)">
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="#1A1C20" stroke="#2C313C" stroke-width="1"/>
-    <rect x="0" y="0" width="4" height="56.0" rx="2" fill="#FFD22E" opacity="0.9"/>
-    <circle cx="17" cy="19" r="4" fill="#FFD22E"/>
-    <text x="28" y="23.5" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#F0F2F5">20 Lean 4 Thms</text>
-    <text x="14" y="42" font-family="'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.2" fill="#FFE074">Init/Std · 0 sorry · 4 Neg</text>
-    <rect x="0" y="0" width="232.0" height="56.0" rx="12" fill="none" stroke="#6B561B" stroke-width="0.6" opacity="0.55"/>
+  <g transform="translate(458.0,298.0)">
+    <rect x="0" y="0" width="410" height="84" rx="14" fill="#1A1C20" stroke="#6B561B" stroke-width="1.2"/>
+    <rect x="14" y="16" width="5" height="52" rx="2.5" fill="#FFD22E"/>
+    <text x="32" y="40" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="800" fill="#F0F2F5">20 Lean 4 Thms</text>
+    <text x="32" y="66" font-family="'Google Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#FFE074">Init/Std-only · 0 sorry · 4 neg controls</text>
   </g>
 </svg>
