@@ -5,12 +5,11 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v1.1.0"></a>
-  <a href="https://doi.org/10.5281/zenodo.25181077"><img src="https://img.shields.io/badge/v1.1.0_DOI-10.5281%2Fzenodo.25181077-01AD57?style=flat-square" alt="Zenodo v1.1.0 DOI"></a>
-  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v2.0.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v2.0.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-01AD57?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
-  <a href="https://jordanendres.com/papers/spherelut.pdf"><img src="https://img.shields.io/badge/Preprint_PDF-8_Pages-0F9D58?style=flat-square" alt="8-Page Preprint PDF"></a>
+  <a href="https://jordanendres.com/papers/spherelut.pdf"><img src="https://img.shields.io/badge/Preprint_PDF-9_Pages-0F9D58?style=flat-square" alt="9-Page Preprint PDF"></a>
   <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5"><img src="https://img.shields.io/badge/HuggingFace-SphereLUT--Qwen2.5-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/discussions"><img src="https://img.shields.io/badge/GitHub-Discussions-7472FE?style=flat-square" alt="GitHub Discussions"></a><br>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/Code-MIT%20%7C%20Apache--2.0-01AD57?style=flat-square" alt="MIT or Apache-2.0"></a>
@@ -75,7 +74,7 @@ All measurements are quiescent medians of 5 repeats (`--tg 128 --pp 512`) on RTX
 
 ### 1. Download Prebuilt Binaries (Recommended) or Build from Source
 
-Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 8-page PDF preprint are attached directly to the [**`v1.1.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0).
+Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 9-page PDF preprint are attached directly to the [**`v2.0.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v2.0.0).
 
 Or build from source (**Linux / macOS** CMake — portable C++20 scalar by default, or AVX-512 with `-DSPHERELUT_NATIVE=ON` / `-DSPHERELUT_AVX512=ON`):
 
@@ -94,7 +93,7 @@ runtime\build\spherelut-cli.exe --compile-only
 
 ### 2. Run a Pre-Quantized `.slm` Checkpoint
 
-Pre-quantized Stage 5.2 QAT `.slm` binaries + `tokenizer.json` (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B` & `3B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`jdendres93/SphereLUT-Qwen2.5`](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5).
+Pre-quantized `.slm` binaries (five Stage 5.2 QAT `7B`/`3B` models + the `0.6977 GiB` distilled `0.5B 8x K(4)` draft) + `tokenizer.json` (`Apache-2.0`, derived from `Qwen/Qwen2.5-7B`, `3B`, & `0.5B`, SHA-256 checksummed in [`hf/SHA256SUMS.txt`](hf/SHA256SUMS.txt)) are published at [`jdendres93/SphereLUT-Qwen2.5`](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5).
 
 ```bash
 # Zero-Python streaming text generation (built-in Qwen2.5 BPE tokenizer auto-discovers tokenizer.json):
@@ -176,7 +175,7 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 - **Remaining Trade-Offs:**
   1. **Multi-Thousand-Token Prefill vs cuBLAS:** Zero-SDK NVRTC WMMA cuts `pp512` to `157–241 ms`, while double-buffered cuBLAS FP16 GEMM (`llama.cpp` `5.4–7.3k tok/s`) still leads on very long prompts.
   2. **`.slm` v1 Disk Footprint vs Active Memory:** `.slm` v1 retains BF16 `embed_tokens` + `lm_head` (`2.04 GiB` on 7B) alongside the `1.19–1.95 GiB` packed body (`3.29–4.05 GiB` on disk). With `--head-mode mips10`, CPU touches only the `70.4 MiB` index + top-512 rows (`2.14–2.90 GiB` active 7B RAM, `0.785 GiB` on 3B with `kvhist20`).
-  3. **Base Checkpoints (Wave 2 `-Instruct` Planned):** All 5 current HuggingFace `.slm` files are strictly base `Qwen2.5-7B`/`3B` for apples-to-apples WT2 benchmarking; `-Instruct` QAT checkpoints and the `0.5B 8x K(4)` draft `.slm` release upload are staged separately.
+  3. **Base Checkpoints (Wave 2 `-Instruct` Planned):** All 6 HuggingFace `.slm` files (five `7B`/`3B` QAT + the `0.5B 8x K(4)` distilled draft) target base `Qwen2.5` models for apples-to-apples WT2 benchmarking; `-Instruct` QAT checkpoints remain queued for a future wave.
 
 ---
 
@@ -192,7 +191,7 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 | [`cpu/`](cpu/), [`cuda/`](cuda/) | Stage 4 bare-metal Zen 5 AVX-512 and Cold-L2 `sm_89` silicon microbenchmarks | `MIT OR Apache-2.0` |
 | [`results/`](results/) | Trained spherical codebooks (`codebooks_trained/`, `codebooks_base/`), raw Stage 0–5 scorecards, and `results/v2/` KG0/Branch 1C/Triple-Gate/`MicroOre v2` JSON logs | `CC0-1.0` |
 | [`paper/`](paper/) | arXiv-ready LaTeX preprint source (`paper/main.tex`) | `CC-BY-4.0` |
-| [`hf/`](hf/) | Apache-2.0 HuggingFace model card and SHA-256 manifest for the 5 hero Stage 5.2 QAT `.slm` binaries | `Apache-2.0` |
+| [`hf/`](hf/) | Apache-2.0 HuggingFace model card and SHA-256 manifest for the 6 `.slm` binaries (5 Stage 5.2 QAT + 0.5B distilled `8x K(4)` draft) | `Apache-2.0` |
 
 ## Related Repositories
 
@@ -203,6 +202,6 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 ## Licensing, Citation & AI Disclosure
 
 - **Hybrid Licensing**: Code, runtime, tests, and Lean 4 proofs are dual-licensed under [`LICENSE-MIT`](LICENSE-MIT) or [`LICENSE-APACHE`](LICENSE-APACHE). Trained codebooks and benchmark datasets in `results/` are dedicated under [`LICENSE-DATA-CC0`](LICENSE-DATA-CC0) (`CC0-1.0`). The technical manuscript in `paper/` is licensed under [`LICENSE-PAPER-CCBY4`](LICENSE-PAPER-CCBY4) (`CC-BY-4.0`). Derived Qwen2.5 `.slm` checkpoints on HuggingFace carry `Apache-2.0`.
-- **Citation**: Archived on Zenodo (`v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077); Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
+- **Citation**: Archived on Zenodo (Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077), `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
 - **AI Assistance Disclosure**: Gemini 4 Neon xHigh assisted with implementation scaffolding, kernel engineering, Lean 4 proof structuring, and manuscript drafting. All mathematical derivations, Lean 4.36.0 kernel proofs, parity verifications, and empirical benchmarks remain human-verified by Jordan D. Endres.
 - **Affiliation Disclaimer**: This work is independent research by Jordan D. Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc. Any references to Gemini or Google products denote third-party tools used or evaluated; all trademarks belong to their respective owners.

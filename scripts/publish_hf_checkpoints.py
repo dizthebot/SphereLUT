@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify SHA-256 digests and upload the 5 hero Stage 5.2 QAT `.slm` checkpoints to HuggingFace Hub.
+"""Verify SHA-256 digests and upload SphereLUT `.slm` checkpoints to HuggingFace Hub.
 
 Usage:
   1. Authenticate once: `hf auth login` (or `huggingface-cli login`)
   2. Dry-run verify:    `python scripts/publish_hf_checkpoints.py --slm-dir <dir> --dry-run`
-  3. Upload:            `python scripts/publish_hf_checkpoints.py --slm-dir <dir>`
+  3. Upload subset:     `python scripts/publish_hf_checkpoints.py --slm-dir results/v2 --only qwen25_0p5b_k4_8st_distill7b.slm`
+  4. Upload all:        `python scripts/publish_hf_checkpoints.py --slm-dir <dir>`
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ def sha256_file(path: Path) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Upload SphereLUT .slm checkpoints to HuggingFace Hub")
     parser.add_argument("--repo-id", type=str, default=DEFAULT_REPO_ID)
-    parser.add_argument("--slm-dir", type=Path, required=True, help="Directory containing the 5 hero .slm files")
+    parser.add_argument("--slm-dir", type=Path, required=True, help="Directory containing the .slm file(s) to upload")
+    parser.add_argument("--only", type=str, nargs="*", default=None, help="Optional subset of checkpoint filenames to verify & upload")
     parser.add_argument("--skip-hash", action="store_true", help="Skip pre-upload SHA-256 check (not recommended)")
     parser.add_argument("--dry-run", action="store_true", help="Verify files and hashes without uploading")
     args = parser.parse_args()
@@ -49,6 +51,13 @@ def main() -> None:
     sums_path = HF_DIR / "SHA256SUMS.txt"
     readme_path = HF_DIR / "README.md"
     expected = parse_checksums(sums_path)
+    if args.only:
+        want = set(args.only)
+        expected = [(fn, sha) for fn, sha in expected if fn in want]
+        unknown = want - {fn for fn, _ in expected}
+        if unknown:
+            print(f"ERROR: unknown --only checkpoint(s) not in hf/SHA256SUMS.txt: {sorted(unknown)}", file=sys.stderr)
+            sys.exit(1)
 
     missing = [fn for fn, _ in expected if not (args.slm_dir / fn).is_file()]
     if missing:
@@ -63,7 +72,7 @@ def main() -> None:
             if got != exp_sha:
                 print(f"ERROR: SHA-256 mismatch for {fn}: expected {exp_sha}, got {got}", file=sys.stderr)
                 sys.exit(2)
-        print("[hash] All 5 .slm SHA-256 digests verified!", flush=True)
+        print(f"[hash] All {len(expected)} .slm SHA-256 digest(s) verified!", flush=True)
 
     if args.dry_run:
         print(f"[dry-run] Ready to upload README.md, SHA256SUMS.txt, and {len(expected)} .slm files to {args.repo_id}.")
@@ -80,7 +89,7 @@ def main() -> None:
             path_in_repo=path_in_repo,
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message=f"Add {path_in_repo} for SphereLUT v1.0.0",
+            commit_message=f"Update {path_in_repo} for SphereLUT v2.0.0",
         )
     for fn, _ in expected:
         p = args.slm_dir / fn
@@ -90,7 +99,7 @@ def main() -> None:
             path_in_repo=fn,
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message=f"Upload {fn} (Stage 5.2 QAT, SHA-256 verified)",
+            commit_message=f"Upload {fn} (SphereLUT v2.0.0, SHA-256 verified)",
         )
     print(f"[done] Uploaded all checkpoints cleanly to https://huggingface.co/{args.repo_id}")
 
