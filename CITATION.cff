@@ -2,16 +2,16 @@ cff-version: 1.2.0
 message: "If you use SphereLUT, its Dual-Bent K(4) algebra, standalone C++20 CUDA/AVX-512 runtime, QAT pipeline, Lean 4.36.0 proofs, or preprint, please cite this repository."
 title: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs"
 type: software
-version: "1.1.0"
-date-released: "2026-12-14"
-doi: "10.5281/zenodo.25181077"
+version: "2.0.0"
+date-released: "2026-12-15"
+doi: "10.5281/zenodo.25168960"
 identifiers:
-  - type: doi
-    value: "10.5281/zenodo.25181077"
-    description: "Zenodo archival DOI for v1.1.0"
   - type: doi
     value: "10.5281/zenodo.25168960"
     description: "Zenodo concept DOI representing all versions (latest release)"
+  - type: doi
+    value: "10.5281/zenodo.25181077"
+    description: "Zenodo archival DOI for v1.1.0"
   - type: doi
     value: "10.5281/zenodo.25168961"
     description: "Zenodo archival DOI for v1.0.0"
@@ -38,3 +38,7 @@ keywords:
   - qat
   - lean4
   - inference-engine
+  - speculative-decoding
+  - structured-generation
+  - json-schema
+  - constrained-decoding

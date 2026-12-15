@@ -32,5 +32,7 @@ paper/*.bbl
 paper/*.blg
 paper/*.pdf
 results/stage5/checkpoints/
+results/v2/ckpt_*/
+results/v2/*.state.json
 hf_release/
 .agents/

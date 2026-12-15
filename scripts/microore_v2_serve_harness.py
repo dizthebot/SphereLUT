@@ -1,0 +1,406 @@
+"""Phase 3 External MicroOre v2 Z3 Anti-Vacuity Harness for SphereLUT v2 (`--serve`).
+
+Drives a live `spherelut-cli.exe --serve` OpenAI `/v1/chat/completions` server with
+`response_format` (`json_schema`) + CRANE phased reasoning, compiles each structured
+reasoning response into a MicroOre v2 trace, and verifies it via `C:\\Antigravity\\Research\\grammar_frontier`'s
+Z3 anti-vacuity engine (`check_microore_trace`) running in a bounded CPU-only subprocess.
+
+Verifies:
+1. End-to-end live `--serve` `/v1/chat/completions` with `response_format.json_schema` + CRANE:
+   - Structured claim/answer extraction + MicroOre v2 Z3 verification (`TRUSTED` when valid).
+   - Zero cross-request KV leakage across sequential requests.
+2. Mandatory Negative Controls (100% pass required):
+   - HTTP `400` on unsupported `$ref` schema and DFA state explosion (`> 4,096` states).
+   - Contradictory premise (`x == 5` and `x == 6`) -> `VACUOUS_CONTRADICTION` (NEVER `TRUSTED`!).
+   - False algebraic claim (`y == 999` from `x == 12, y == x + 5`) -> `FALSE_CLAIM` (with concrete Z3 countermodel!).
+   - Misgrounded assumption (altered premise vs source spec) -> `PREMISE_MISGROUNDED` (`overall_trusted == False`!).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CLI_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-cli.exe"
+DEFAULT_MODEL = Path(
+    r"C:\Antigravity\Research\lattice_llm_frontier\cache\stage5_slm\qwen25_7b_k4_5st_2.56b_qat.slm"
+)
+GRAMMAR_FRONTIER_ROOT = Path(r"C:\Antigravity\Research\grammar_frontier")
+GRAMMAR_FRONTIER_PY = GRAMMAR_FRONTIER_ROOT / ".venv" / "Scripts" / "python.exe"
+DEFAULT_OUT = REPO_ROOT / "results" / "v2" / "microore_v2_serve_report.json"
+
+
+def _find_qwen25_tokenizer_json() -> Path:
+    hub_root = Path.home() / ".cache" / "huggingface" / "hub"
+    for pat in ("models--Qwen--Qwen2.5-7B*", "models--Qwen--Qwen2.5-*"):
+        for cand in sorted(hub_root.glob(f"{pat}/snapshots/*/tokenizer.json")):
+            if cand.is_file():
+                return cand
+    raise FileNotFoundError("Qwen2.5 tokenizer.json not found in local HF cache")
+
+
+def _http_post_json(url: str, body: dict[str, Any], timeout: float = 120.0) -> tuple[int, dict[str, Any]]:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return int(resp.status), json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = {"raw": raw}
+        return int(e.code), parsed
+
+
+def _run_microore_z3_batch(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Run grammar_frontier's MicroOre v2 Z3 anti-vacuity engine in a CPU-only subprocess."""
+    if not GRAMMAR_FRONTIER_PY.is_file():
+        raise FileNotFoundError(f"Missing grammar_frontier venv python: {GRAMMAR_FRONTIER_PY}")
+
+    driver = r"""
+import json
+import os
+import sys
+from grammar_frontier.pillar2_exec_grammar_ast import check_microore_trace
+
+cases = json.loads(os.environ["MICROORE_CASES_JSON"])
+out = []
+for c in cases:
+    v = check_microore_trace(c["trace"], expected_assumptions=c.get("expected_assumptions"))
+    label = (
+        "TRUSTED"
+        if v.overall_trusted
+        else (v.first_error_status or ("VACUOUS_CONTRADICTION" if not v.assumptions_consistent else "UNTRUSTED"))
+    )
+    out.append({
+        "id": c["id"],
+        "label": label,
+        "overall_trusted": v.overall_trusted,
+        "assumptions_consistent": v.assumptions_consistent,
+        "entailment_valid": v.entailment_valid,
+        "premise_grounded": v.premise_grounded,
+        "first_error_status": v.first_error_status,
+        "first_countermodel": v.first_countermodel,
+        "qed_verified": v.qed_verified,
+    })
+sys.stdout.write(json.dumps(out))
+"""
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["CUDA_VISIBLE_DEVICES"] = "-1"
+    env["PYTHONPATH"] = str(GRAMMAR_FRONTIER_ROOT / "src")
+    env["MICROORE_CASES_JSON"] = json.dumps(cases)
+    proc = subprocess.run(
+        [str(GRAMMAR_FRONTIER_PY), "-"],
+        input=driver,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=90,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"MicroOre v2 Z3 engine failed (rc={proc.returncode}):\n{proc.stderr}")
+    return json.loads(proc.stdout)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="MicroOre v2 Z3 Anti-Vacuity Harness over SphereLUT --serve")
+    ap.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    ap.add_argument("--tokenizer", type=Path, default=None)
+    ap.add_argument("--backend", choices=("cuda", "cpu"), default="cuda")
+    ap.add_argument("--draft-stages", type=int, default=0)
+    ap.add_argument("--draft-layers", type=int, default=0)
+    ap.add_argument("--draft-kappa", type=str, default="ones")
+    ap.add_argument("--draft-k", type=int, default=0)
+    ap.add_argument("--draft-model", type=Path, default=None)
+    ap.add_argument("--head-mode", choices=("fp16", "mips10"), default="fp16")
+    ap.add_argument("--draft-head-mode", choices=("auto", "fp16", "mips10"), default="auto")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    args = ap.parse_args()
+
+    tok_path = args.tokenizer if args.tokenizer is not None else _find_qwen25_tokenizer_json()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    cmd = [
+        str(CLI_EXE),
+        "--model", str(args.model),
+        "--tokenizer", str(tok_path),
+        "--backend", args.backend,
+        "--head-mode", args.head_mode,
+        "--draft-head-mode", args.draft_head_mode,
+        "--no-verify-sha256",
+        "--serve",
+        "--host", "127.0.0.1",
+        "--port", str(port),
+    ]
+    eff_k = args.draft_k if args.draft_k > 0 else 4
+    if args.draft_model is not None:
+        cmd.extend(["--draft-model", str(args.draft_model), "--draft-k", str(eff_k)])
+    elif args.draft_stages > 0:
+        cmd.extend([
+            "--draft-stages", str(args.draft_stages),
+            "--draft-layers", str(args.draft_layers),
+            "--draft-kappa", str(args.draft_kappa),
+            "--draft-k", str(eff_k),
+        ])
+
+    err_f = tempfile.TemporaryFile("w+b")
+    srv = subprocess.Popen(cmd, cwd=str(REPO_ROOT), stdout=subprocess.DEVNULL, stderr=err_f)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    base_url = f"http://127.0.0.1:{port}"
+
+    try:
+        ready = False
+        for _ in range(180):
+            if srv.poll() is not None:
+                err_f.seek(0)
+                err_txt = err_f.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"spherelut-cli --serve exited early:\n{err_txt}")
+            try:
+                with opener.open(f"{base_url}/health", timeout=2) as r:
+                    if r.status == 200:
+                        ready = True
+                        break
+            except OSError:
+                time.sleep(0.5)
+        if not ready:
+            raise TimeoutError("Timed out waiting for spherelut-cli --serve /health")
+
+        # 1. HTTP 400 negative controls (unsupported $ref and DFA state explosion > 4096 states)
+        st_ref, body_ref = _http_post_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "messages": [{"role": "user", "content": "Hi"}],
+                "max_tokens": 16,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "bad_ref", "schema": {"$ref": "#/$defs/A"}},
+                },
+            },
+        )
+        assert st_ref == 400, f"Expected HTTP 400 for $ref, got {st_ref}: {body_ref}"
+
+        st_exp, body_exp = _http_post_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "messages": [{"role": "user", "content": "Hi"}],
+                "max_tokens": 16,
+                "regex": "^(a|b)*a(a|b){12}$",
+            },
+        )
+        assert st_exp == 400, f"Expected HTTP 400 for DFA > 4096 states, got {st_exp}: {body_exp}"
+
+        # 2. Live --serve CRANE + response_format reasoning tasks compiled to MicroOre v2 traces
+        claim_schema = {
+            "type": "object",
+            "properties": {
+                "intermediate_y": {"type": "integer"},
+                "final_z": {"type": "integer"},
+            },
+            "required": ["intermediate_y", "final_z"],
+        }
+        live_tasks = [
+            {"id": "live_0", "x": 12, "a": 5, "b": 3, "desc": "Let x = 12, y = x + 5, and z = y * 3. Compute intermediate_y and final_z."},
+            {"id": "live_1", "x": 20, "a": 8, "b": 2, "desc": "Let x = 20, y = x + 8, and z = y * 2. Compute intermediate_y and final_z."},
+            {"id": "live_2", "x": 7, "a": 9, "b": 4, "desc": "Let x = 7, y = x + 9, and z = y * 4. Compute intermediate_y and final_z."},
+            {"id": "live_3", "x": 15, "a": 6, "b": 5, "desc": "Let x = 15, y = x + 6, and z = y * 5. Compute intermediate_y and final_z."},
+        ]
+
+        def _make_messages(desc: str) -> list[dict[str, str]]:
+            return [
+                {"role": "system", "content": "Solve step by step inside <think>...</think>, then output JSON."},
+                {"role": "user", "content": "Let x = 10, y = x + 4, and z = y * 2. Compute intermediate_y and final_z."},
+                {"role": "assistant", "content": "<think>\nx = 10\ny = 10 + 4 = 14\nz = 14 * 2 = 28\n</think>\n{\"intermediate_y\":14,\"final_z\":28}"},
+                {"role": "user", "content": "Let x = 5, y = x + 3, and z = y * 4. Compute intermediate_y and final_z."},
+                {"role": "assistant", "content": "<think>\nx = 5\ny = 5 + 3 = 8\nz = 8 * 4 = 32\n</think>\n{\"intermediate_y\":8,\"final_z\":32}"},
+                {"role": "user", "content": desc},
+            ]
+
+        z3_cases: list[dict[str, Any]] = []
+        live_records: list[dict[str, Any]] = []
+        for task in live_tasks:
+            st, resp = _http_post_json(
+                f"{base_url}/v1/chat/completions",
+                {
+                    "messages": _make_messages(str(task["desc"])),
+                    "max_tokens": 128,
+                    "temperature": 0.0,
+                    "crane": True,
+                    "max_think_tokens": 96,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "microore_step", "schema": claim_schema},
+                    },
+                },
+            )
+            assert st == 200, f"Live task {task['id']} HTTP {st}: {resp}"
+            content = resp["choices"][0]["message"]["content"]
+            assert "</think>" in content, f"Missing </think> in CRANE response: {content!r}"
+            json_part = content.split("</think>", 1)[1].strip()
+            parsed = json.loads(json_part)
+            y_pred = int(parsed["intermediate_y"])
+            z_pred = int(parsed["final_z"])
+
+            x_v, a_v, b_v = int(task["x"]), int(task["a"]), int(task["b"])
+            trace = (
+                "VAR x, y, z : Int\n"
+                f"ASSUME A1 : x == {x_v}\n"
+                f"ASSUME A2 : y == x + {a_v}\n"
+                f"ASSUME A3 : z == y * {b_v}\n"
+                f"STEP S1 : y == {y_pred} BY [A1, A2]\n"
+                f"STEP S2 : z == {z_pred} BY [S1, A3]\n"
+                "QED S2\n"
+            )
+            exp_assump = {"A1": f"x == {x_v}", "A2": f"y == x + {a_v}", "A3": f"z == y * {b_v}"}
+            z3_cases.append({"id": task["id"], "trace": trace, "expected_assumptions": exp_assump})
+            live_records.append({
+                "id": task["id"],
+                "parsed": parsed,
+                "expected": {"intermediate_y": x_v + a_v, "final_z": (x_v + a_v) * b_v},
+                "raw_content": content,
+            })
+
+        # 3. Deterministic KV-isolation check: re-run live_0 after live_3 and verify bit-exact match
+        st_iso, resp_iso = _http_post_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "messages": _make_messages(str(live_tasks[0]["desc"])),
+                "max_tokens": 128,
+                "temperature": 0.0,
+                "crane": True,
+                "max_think_tokens": 96,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "microore_step", "schema": claim_schema},
+                },
+            },
+        )
+        assert st_iso == 200
+        kv_isolated_exact = (resp_iso["choices"][0]["message"]["content"] == live_records[0]["raw_content"])
+        assert kv_isolated_exact, "KV isolation failed across sequential --serve requests!"
+
+        # 4. Mandatory MicroOre v2 Z3 Anti-Vacuity & Negative Controls
+        z3_cases.extend([
+            {
+                "id": "ctrl_trusted",
+                "trace": (
+                    "VAR x, y : Int\n"
+                    "ASSUME A1 : x == 12\n"
+                    "ASSUME A2 : y == x + 5\n"
+                    "STEP S1 : y == 17 BY [A1, A2]\n"
+                    "QED S1\n"
+                ),
+                "expected_assumptions": {"A1": "x == 12", "A2": "y == x + 5"},
+            },
+            {
+                "id": "ctrl_vacuous_contradiction",
+                "trace": (
+                    "VAR x, y : Int\n"
+                    "ASSUME A1 : x == 5\n"
+                    "ASSUME A2 : x == 6\n"
+                    "STEP S1 : y == 99999 BY [A1, A2]\n"
+                    "QED S1\n"
+                ),
+                "expected_assumptions": None,
+            },
+            {
+                "id": "ctrl_false_claim",
+                "trace": (
+                    "VAR x, y : Int\n"
+                    "ASSUME A1 : x == 12\n"
+                    "ASSUME A2 : y == x + 5\n"
+                    "STEP S1 : y == 999 BY [A1, A2]\n"
+                    "QED S1\n"
+                ),
+                "expected_assumptions": {"A1": "x == 12", "A2": "y == x + 5"},
+            },
+            {
+                "id": "ctrl_premise_misgrounded",
+                "trace": (
+                    "VAR x, y : Int\n"
+                    "ASSUME A1 : x == 100\n"
+                    "ASSUME A2 : y == x + 5\n"
+                    "STEP S1 : y == 105 BY [A1, A2]\n"
+                    "QED S1\n"
+                ),
+                "expected_assumptions": {"A1": "x == 12", "A2": "y == x + 5"},
+            },
+        ])
+
+        verdicts = _run_microore_z3_batch(z3_cases)
+        by_id = {v["id"]: v for v in verdicts}
+
+        assert by_id["ctrl_trusted"]["label"] == "TRUSTED" and by_id["ctrl_trusted"]["overall_trusted"] is True
+        assert by_id["ctrl_vacuous_contradiction"]["label"] == "VACUOUS_CONTRADICTION"
+        assert by_id["ctrl_vacuous_contradiction"]["overall_trusted"] is False
+        assert by_id["ctrl_false_claim"]["label"] == "FALSE_CLAIM"
+        assert by_id["ctrl_false_claim"]["overall_trusted"] is False
+        assert by_id["ctrl_false_claim"]["first_countermodel"] is not None
+        assert by_id["ctrl_premise_misgrounded"]["label"] == "PREMISE_MISGROUNDED"
+        assert by_id["ctrl_premise_misgrounded"]["overall_trusted"] is False
+
+        live_trusted = sum(1 for t in live_tasks if by_id[t["id"]]["overall_trusted"])
+
+        report = {
+            "status": "ok",
+            "model": str(args.model),
+            "backend": args.backend,
+            "http_400_ref_rejected": st_ref == 400,
+            "http_400_dfa_explosion_rejected": st_exp == 400,
+            "kv_isolation_bit_exact": kv_isolated_exact,
+            "live_tasks_total": len(live_tasks),
+            "live_tasks_trusted": live_trusted,
+            "negative_controls_passed": True,
+            "live_records": [
+                {**rec, "microore_verdict": by_id[rec["id"]]} for rec in live_records
+            ],
+            "control_verdicts": {
+                k: by_id[k]
+                for k in ("ctrl_trusted", "ctrl_vacuous_contradiction", "ctrl_false_claim", "ctrl_premise_misgrounded")
+            },
+        }
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({
+            "status": "ok",
+            "live_trusted": f"{live_trusted}/{len(live_tasks)}",
+            "http_400_controls": "2/2 PASS",
+            "z3_controls": "4/4 PASS (TRUSTED + VACUOUS_CONTRADICTION + FALSE_CLAIM + PREMISE_MISGROUNDED)",
+            "kv_isolation": kv_isolated_exact,
+            "report": str(args.out),
+        }, indent=2))
+        return 0
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+        err_f.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,10 +2,12 @@
 // Zero-dependency C++20 HuggingFace tokenizer.json Byte-Level BPE Tokenizer (Qwen2 / Qwen2.5 / GPT-2)
 // Exact Unicode \p{L}/\p{N}/\s pre-tokenizer + integer-keyed BPE merge table + UTF-8 streaming decoder.
 
+#include "slm_format.hpp"
 #include "unicode_tables.hpp"
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -282,13 +284,25 @@ public:
     void load_from_json(std::string_view json_text) {
         vocab_.clear();
         merges_.clear();
+        merge_tree_.clear();
         added_tokens_.clear();
         token_bytes_.clear();
         is_special_.clear();
         eos_ids_.clear();
+        self_canonical_.clear();
+        tok_flags_.clear();
+        for (auto& v : tokens_by_first_byte_) v.clear();
+        canonical_index_ready_ = false;
         im_start_id_ = -1;
         im_end_id_ = -1;
         endoftext_id_ = -1;
+
+        {
+            Sha256 sha;
+            sha.update(reinterpret_cast<const uint8_t*>(json_text.data()), json_text.size());
+            auto dig = sha.digest();
+            sha256_hex_ = Sha256::to_hex(dig.data());
+        }
 
         std::vector<std::pair<std::string, std::string>> raw_merges;
         raw_merges.reserve(160000);
@@ -351,7 +365,9 @@ public:
         }
 
         // Build integer-keyed merge table: (id_a << 32 | id_b) -> (rank, merged_id)
+        // plus exact merge-tree (left, right, rank) for O(1) spine-interval canonical BPE verification.
         merges_.reserve(raw_merges.size() * 2);
+        merge_tree_.assign(vocab_size_, MergeNode{-1, -1, UINT32_MAX});
         uint32_t rank = 0;
         for (const auto& [a, b] : raw_merges) {
             auto ia = vocab_.find(a);
@@ -363,6 +379,9 @@ public:
                     uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(ia->second)) << 32)
                                | static_cast<uint64_t>(static_cast<uint32_t>(ib->second));
                     merges_.emplace(k, MergeEntry{rank, im->second});
+                    if (im->second >= 0 && im->second < vocab_size_ && merge_tree_[im->second].rank == UINT32_MAX) {
+                        merge_tree_[im->second] = MergeNode{ia->second, ib->second, rank};
+                    }
                 }
             }
             ++rank;
@@ -382,12 +401,270 @@ public:
     int32_t im_start_id() const { return im_start_id_; }
     int32_t im_end_id() const { return im_end_id_; }
     int32_t endoftext_id() const { return endoftext_id_; }
+    const std::vector<int32_t>& eos_ids() const { return eos_ids_; }
+    int32_t primary_eos_id() const {
+        if (im_end_id_ >= 0) return im_end_id_;
+        if (endoftext_id_ >= 0) return endoftext_id_;
+        return eos_ids_.empty() ? -1 : eos_ids_[0];
+    }
+    const std::string& sha256_hex() const { return sha256_hex_; }
 
     bool is_eos(int32_t id) const {
         for (int32_t e : eos_ids_) {
             if (e == id) return true;
         }
         return false;
+    }
+
+    bool is_special_token(int32_t id) const {
+        return (id >= 0 && id < vocab_size_) ? (is_special_[id] != 0) : false;
+    }
+
+    const std::string& raw_token_bytes(int32_t id) const {
+        static const std::string kEmpty;
+        if (id < 0 || id >= vocab_size_) return kEmpty;
+        return token_bytes_[id];
+    }
+
+    // Lazily build canonical-BPE acceleration index (first-byte buckets, token char classes).
+    void ensure_canonical_index() const {
+        if (canonical_index_ready_) return;
+        self_canonical_.assign(vocab_size_, 0);
+        tok_flags_.assign(vocab_size_, 0);
+        for (auto& v : tokens_by_first_byte_) v.clear();
+
+        auto is_ascii_alpha = [](uint8_t c) -> bool {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        };
+        auto is_ascii_digit = [](uint8_t c) -> bool {
+            return (c >= '0' && c <= '9');
+        };
+        auto is_ascii_punct = [](uint8_t c) -> bool {
+            return c < 0x80u && c != ' ' && c != '\t' && c != '\r' && c != '\n'
+                && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'));
+        };
+
+        for (int32_t id = 0; id < vocab_size_; ++id) {
+            if (is_special_[id]) continue;
+            const std::string& b = token_bytes_[id];
+            if (b.empty()) continue;
+            uint8_t b0 = static_cast<uint8_t>(b.front());
+            uint8_t blast = static_cast<uint8_t>(b.back());
+            tokens_by_first_byte_[b0].push_back(id);
+
+            uint8_t fl = 0;
+            bool all_ascii_alpha = true;
+            bool all_ascii_punct = true;
+            bool all_ascii = true;
+            for (char ch : b) {
+                uint8_t u = static_cast<uint8_t>(ch);
+                if (u >= 0x80u) { all_ascii = false; all_ascii_alpha = false; all_ascii_punct = false; break; }
+                if (!is_ascii_alpha(u)) all_ascii_alpha = false;
+                if (!is_ascii_punct(u)) all_ascii_punct = false;
+            }
+            if (all_ascii_alpha) fl |= kTokPureAsciiAlpha;
+            if (all_ascii_punct) fl |= kTokPureAsciiPunct;
+            if (all_ascii) fl |= kTokAllAscii;
+            if (is_ascii_alpha(b0)) fl |= kTokStartsAsciiAlpha;
+            if (is_ascii_alpha(blast)) fl |= kTokEndsAsciiAlpha;
+            if (is_ascii_digit(blast)) fl |= kTokEndsAsciiDigit;
+            if (b0 == ' ' || is_ascii_digit(b0)) fl |= kTokStartsSpaceOrDigit;
+            tok_flags_[id] = fl;
+        }
+        canonical_index_ready_ = true;
+    }
+
+    const std::array<std::vector<int32_t>, 256>& tokens_by_first_byte() const {
+        ensure_canonical_index();
+        return tokens_by_first_byte_;
+    }
+
+    bool is_self_canonical(int32_t id) const {
+        ensure_canonical_index();
+        if (id < 0 || id >= vocab_size_ || is_special_[id] || token_bytes_[id].empty()) return false;
+        uint8_t& cached = self_canonical_[id];
+        if (cached != 0) return cached == 1;
+        std::vector<int32_t> enc;
+        encode_plain(token_bytes_[id], enc);
+        cached = (enc.size() == 1 && enc[0] == id) ? 1 : 2;
+        return cached == 1;
+    }
+
+    // Exact spine-interval BPE canonicality predicate within a single pre-tokenizer chunk:
+    // Adjacent tokens (a, b) inside one chunk survive BPE unmerged iff no pair (u, v)
+    // on right_spine(a) x left_spine(b) has a merge rank r satisfying:
+    //   max(birth(u), birth(v)) < r && r < parent_a(u) && r <= parent_b(v).
+    // (The r <= parent_b(v) inequality captures left-to-right stealing on triple runs u,v,v!)
+    bool spine_allows(int32_t a, int32_t b) const {
+        struct SpineItem { int32_t id; int64_t birth; int64_t parent; };
+        constexpr int64_t kInf = 1LL << 40;
+        std::array<SpineItem, 32> rs{};
+        std::array<SpineItem, 32> ls{};
+        int rn = 0, ln = 0;
+
+        int32_t cur = a;
+        int64_t pr = kInf;
+        while (rn < 32 && cur >= 0 && cur < vocab_size_) {
+            const auto& nd = merge_tree_[cur];
+            if (nd.rank != UINT32_MAX) {
+                rs[rn++] = {cur, static_cast<int64_t>(nd.rank), pr};
+                pr = static_cast<int64_t>(nd.rank);
+                cur = nd.right;
+            } else {
+                rs[rn++] = {cur, -1, pr};
+                break;
+            }
+        }
+        cur = b;
+        pr = kInf;
+        while (ln < 32 && cur >= 0 && cur < vocab_size_) {
+            const auto& nd = merge_tree_[cur];
+            if (nd.rank != UINT32_MAX) {
+                ls[ln++] = {cur, static_cast<int64_t>(nd.rank), pr};
+                pr = static_cast<int64_t>(nd.rank);
+                cur = nd.left;
+            } else {
+                ls[ln++] = {cur, -1, pr};
+                break;
+            }
+        }
+
+        for (int i = 0; i < rn; ++i) {
+            for (int j = 0; j < ln; ++j) {
+                uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(rs[i].id)) << 32)
+                             | static_cast<uint64_t>(static_cast<uint32_t>(ls[j].id));
+                auto it = merges_.find(key);
+                if (it != merges_.end()) {
+                    int64_t r = static_cast<int64_t>(it->second.rank);
+                    int64_t lo = std::max(rs[i].birth, ls[j].birth);
+                    if (lo < r && r < rs[i].parent && r <= ls[j].parent) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    // Expose exact 7-branch Qwen2.5 pre-tokenizer byte spans [start, end)
+    std::vector<std::pair<size_t, size_t>> pretokenize_spans(std::string_view text) const {
+        std::vector<std::pair<size_t, size_t>> spans;
+        if (text.empty()) return spans;
+        std::vector<uint32_t> cps;
+        std::vector<size_t> offs;
+        cps.reserve(text.size());
+        offs.reserve(text.size() + 1);
+        size_t p = 0;
+        while (p < text.size()) {
+            offs.push_back(p);
+            cps.push_back(detail::next_utf8_cp(text, p));
+        }
+        offs.push_back(text.size());
+
+        const size_t n = cps.size();
+        size_t i = 0;
+        while (i < n) {
+            size_t j = next_pretok_end(cps, i, n);
+            spans.emplace_back(offs[i], offs[j]);
+            i = j;
+        }
+        return spans;
+    }
+
+    // Exact cross-boundary canonical BPE extension predicate:
+    // Returns true iff encode(decode(active_tok_window) + raw_token_bytes(next_tok), false)
+    // equals active_tok_window + [next_tok], using O(1) chunk-independence & spine-interval fast paths!
+    bool is_canonical_extension(const std::vector<int32_t>& active_tok_window, int32_t next_tok) const {
+        ensure_canonical_index();
+        if (next_tok < 0 || next_tok >= vocab_size_ || is_special_[next_tok]) return false;
+        const std::string& nb = token_bytes_[next_tok];
+        if (nb.empty()) return false;
+        if (active_tok_window.empty()) {
+            return is_self_canonical(next_tok);
+        }
+
+        const int32_t prev_tok = active_tok_window.back();
+        if (prev_tok >= 0 && prev_tok < vocab_size_) {
+            const uint8_t pf = tok_flags_[prev_tok];
+            const uint8_t nf = tok_flags_[next_tok];
+            const std::string& pb = token_bytes_[prev_tok];
+            const uint8_t nb0 = static_cast<uint8_t>(nb[0]);
+
+            // Fast Path 1: Previous token ended with an ASCII digit (\p{N} is always a 1-char standalone chunk!)
+            if ((pf & kTokEndsAsciiDigit) != 0) {
+                return is_self_canonical(next_tok);
+            }
+            // Fast Path 2: Previous token ended with ASCII letter (non-contraction check)
+            if ((pf & kTokEndsAsciiAlpha) != 0 && (pf & kTokAllAscii) != 0) {
+                bool maybe_contraction = (pb.size() <= 3 && pb.find('\'') != std::string::npos);
+                if (!maybe_contraction) {
+                    if (nb0 < 0x80u && (nf & kTokStartsAsciiAlpha) == 0) {
+                        // Clean pre-tokenizer chunk boundary (letter followed by space/digit/punct/newline)
+                        return is_self_canonical(next_tok);
+                    }
+                    if ((nf & kTokPureAsciiAlpha) != 0) {
+                        // Guaranteed same Branch-2 letter chunk -> exact O(1) Spine-Interval check!
+                        return is_self_canonical(next_tok) && spine_allows(prev_tok, next_tok);
+                    }
+                }
+            }
+            // Fast Path 3: Previous token is >= 2 pure ASCII punct chars (e.g. '{"', '":"', '":')
+            // and next token starts with ASCII letter, digit, or space (cannot merge into Branch 4 or Branch 2!)
+            if ((pf & kTokPureAsciiPunct) != 0 && pb.size() >= 2) {
+                if ((nf & kTokStartsAsciiAlpha) != 0 || (nf & kTokStartsSpaceOrDigit) != 0) {
+                    return is_self_canonical(next_tok);
+                }
+            }
+        }
+
+        // General exact fallback: re-encode concatenated window + next_tok and verify exact token ID equality
+        std::string combined;
+        size_t total_len = nb.size();
+        for (int32_t tid : active_tok_window) {
+            if (tid >= 0 && tid < vocab_size_) total_len += token_bytes_[tid].size();
+        }
+        combined.reserve(total_len);
+        for (int32_t tid : active_tok_window) {
+            if (tid >= 0 && tid < vocab_size_) combined += token_bytes_[tid];
+        }
+        combined += nb;
+
+        std::vector<int32_t> re_enc;
+        re_enc.reserve(active_tok_window.size() + 2);
+        encode_plain(combined, re_enc);
+        if (re_enc.size() != active_tok_window.size() + 1) return false;
+        for (size_t i = 0; i < active_tok_window.size(); ++i) {
+            if (re_enc[i] != active_tok_window[i]) return false;
+        }
+        return re_enc.back() == next_tok;
+    }
+
+    // Safely trim leading finalized pre-tokenizer chunks from active_tok_window,
+    // retaining at least the last 2 chunks so no future byte can affect dropped tokens.
+    void trim_canonical_window(std::vector<int32_t>& window) const {
+        if (window.size() <= 4) return;
+        std::string text;
+        std::vector<size_t> tok_ends;
+        tok_ends.reserve(window.size());
+        for (int32_t tid : window) {
+            if (tid >= 0 && tid < vocab_size_) text += token_bytes_[tid];
+            tok_ends.push_back(text.size());
+        }
+        auto spans = pretokenize_spans(text);
+        if (spans.size() <= 2) return;
+        const size_t keep_from_byte = spans[spans.size() - 2].first;
+        // Find the largest token index whose cumulative byte end == keep_from_byte
+        size_t drop_count = 0;
+        for (size_t i = 0; i < tok_ends.size(); ++i) {
+            if (tok_ends[i] == keep_from_byte) {
+                drop_count = i + 1;
+                break;
+            }
+            if (tok_ends[i] > keep_from_byte) break;
+        }
+        if (drop_count > 0 && drop_count < window.size()) {
+            window.erase(window.begin(), window.begin() + static_cast<std::ptrdiff_t>(drop_count));
+        }
     }
 
     // Encode UTF-8 text into exact Qwen2.5 token IDs
@@ -535,6 +812,20 @@ private:
         int32_t merged_id;
     };
 
+    struct MergeNode {
+        int32_t left = -1;
+        int32_t right = -1;
+        uint32_t rank = UINT32_MAX;
+    };
+
+    static constexpr uint8_t kTokPureAsciiAlpha    = 1u << 0;
+    static constexpr uint8_t kTokPureAsciiPunct    = 1u << 1;
+    static constexpr uint8_t kTokAllAscii          = 1u << 2;
+    static constexpr uint8_t kTokStartsAsciiAlpha  = 1u << 3;
+    static constexpr uint8_t kTokEndsAsciiAlpha    = 1u << 4;
+    static constexpr uint8_t kTokEndsAsciiDigit    = 1u << 5;
+    static constexpr uint8_t kTokStartsSpaceOrDigit = 1u << 6;
+
     void init_byte_tables() {
         std::array<bool, 256> direct{};
         for (int b = 33; b <= 126; ++b) direct[b] = true;
@@ -647,8 +938,93 @@ private:
         return (cp >= 'A' && cp <= 'Z') ? (cp + 32u) : cp;
     }
 
-    // Exact 7-branch Qwen2.5 regex pre-tokenizer:
+    // Exact 7-branch Qwen2.5 regex pre-tokenizer step:
     // (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+    size_t next_pretok_end(const std::vector<uint32_t>& cps, size_t i, size_t n) const {
+        size_t j = i;
+        uint32_t c0 = cps[i];
+
+        // Branch 1: (?i:'s|'t|'re|'ve|'m|'ll|'d)
+        if (c0 == '\'') {
+            if (i + 2 < n) {
+                uint32_t c1 = ascii_lower(cps[i + 1]);
+                uint32_t c2 = ascii_lower(cps[i + 2]);
+                if ((c1 == 'r' && c2 == 'e') || (c1 == 'v' && c2 == 'e') || (c1 == 'l' && c2 == 'l')) {
+                    j = i + 3;
+                }
+            }
+            if (j == i && i + 1 < n) {
+                uint32_t c1 = ascii_lower(cps[i + 1]);
+                if (c1 == 's' || c1 == 't' || c1 == 'm' || c1 == 'd') {
+                    j = i + 2;
+                }
+            }
+        }
+
+        // Branch 2: [^\r\n\p{L}\p{N}]?\p{L}+
+        if (j == i) {
+            if (unicode::is_letter(c0)) {
+                j = i + 1;
+                while (j < n && unicode::is_letter(cps[j])) ++j;
+            } else if (c0 != '\r' && c0 != '\n' && !unicode::is_number(c0)
+                       && i + 1 < n && unicode::is_letter(cps[i + 1])) {
+                j = i + 2;
+                while (j < n && unicode::is_letter(cps[j])) ++j;
+            }
+        }
+
+        // Branch 3: \p{N} (single digit)
+        if (j == i && unicode::is_number(c0)) {
+            j = i + 1;
+        }
+
+        // Branch 4: " ?[^\s\p{L}\p{N}]+[\r\n]*"
+        if (j == i) {
+            size_t k = i;
+            if (c0 == ' ' && i + 1 < n && !unicode::is_space(cps[i + 1])
+                && !unicode::is_letter(cps[i + 1]) && !unicode::is_number(cps[i + 1])) {
+                k = i + 1;
+            }
+            if (!unicode::is_space(cps[k]) && !unicode::is_letter(cps[k]) && !unicode::is_number(cps[k])) {
+                j = k + 1;
+                while (j < n && !unicode::is_space(cps[j]) && !unicode::is_letter(cps[j]) && !unicode::is_number(cps[j])) {
+                    ++j;
+                }
+                while (j < n && (cps[j] == '\r' || cps[j] == '\n')) ++j;
+            }
+        }
+
+        // Branches 5, 6, 7: whitespace runs (\s*[\r\n]+ | \s+(?!\S) | \s+)
+        if (j == i && unicode::is_space(c0)) {
+            size_t w_end = i + 1;
+            while (w_end < n && unicode::is_space(cps[w_end])) ++w_end;
+
+            // Branch 5: \s*[\r\n]+ (greedy up to the LAST \r or \n in the whitespace run)
+            size_t last_nl = std::string_view::npos;
+            for (size_t k = w_end; k > i; --k) {
+                if (cps[k - 1] == '\r' || cps[k - 1] == '\n') {
+                    last_nl = k - 1;
+                    break;
+                }
+            }
+            if (last_nl != std::string_view::npos) {
+                j = last_nl + 1;
+            } else if (w_end == n) {
+                // Branch 6: \s+(?!\S) at EOF
+                j = w_end;
+            } else if (w_end - i >= 2) {
+                // Branch 6: \s+(?!\S) before non-whitespace leaves final space for next token
+                j = w_end - 1;
+            } else {
+                // Branch 7: single \s+ before non-whitespace
+                j = i + 1;
+            }
+        }
+
+        if (j == i) j = i + 1;  // safety guarantee
+        return j;
+    }
+
     void encode_plain(std::string_view text, std::vector<int32_t>& out) const {
         std::vector<uint32_t> cps;
         std::vector<size_t> offs;
@@ -664,87 +1040,7 @@ private:
         const size_t n = cps.size();
         size_t i = 0;
         while (i < n) {
-            size_t j = i;
-            uint32_t c0 = cps[i];
-
-            // Branch 1: (?i:'s|'t|'re|'ve|'m|'ll|'d)
-            if (c0 == '\'') {
-                if (i + 2 < n) {
-                    uint32_t c1 = ascii_lower(cps[i + 1]);
-                    uint32_t c2 = ascii_lower(cps[i + 2]);
-                    if ((c1 == 'r' && c2 == 'e') || (c1 == 'v' && c2 == 'e') || (c1 == 'l' && c2 == 'l')) {
-                        j = i + 3;
-                    }
-                }
-                if (j == i && i + 1 < n) {
-                    uint32_t c1 = ascii_lower(cps[i + 1]);
-                    if (c1 == 's' || c1 == 't' || c1 == 'm' || c1 == 'd') {
-                        j = i + 2;
-                    }
-                }
-            }
-
-            // Branch 2: [^\r\n\p{L}\p{N}]?\p{L}+
-            if (j == i) {
-                if (unicode::is_letter(c0)) {
-                    j = i + 1;
-                    while (j < n && unicode::is_letter(cps[j])) ++j;
-                } else if (c0 != '\r' && c0 != '\n' && !unicode::is_number(c0)
-                           && i + 1 < n && unicode::is_letter(cps[i + 1])) {
-                    j = i + 2;
-                    while (j < n && unicode::is_letter(cps[j])) ++j;
-                }
-            }
-
-            // Branch 3: \p{N} (single digit)
-            if (j == i && unicode::is_number(c0)) {
-                j = i + 1;
-            }
-
-            // Branch 4: " ?[^\s\p{L}\p{N}]+[\r\n]*"
-            if (j == i) {
-                size_t k = i;
-                if (c0 == ' ' && i + 1 < n && !unicode::is_space(cps[i + 1])
-                    && !unicode::is_letter(cps[i + 1]) && !unicode::is_number(cps[i + 1])) {
-                    k = i + 1;
-                }
-                if (!unicode::is_space(cps[k]) && !unicode::is_letter(cps[k]) && !unicode::is_number(cps[k])) {
-                    j = k + 1;
-                    while (j < n && !unicode::is_space(cps[j]) && !unicode::is_letter(cps[j]) && !unicode::is_number(cps[j])) {
-                        ++j;
-                    }
-                    while (j < n && (cps[j] == '\r' || cps[j] == '\n')) ++j;
-                }
-            }
-
-            // Branches 5, 6, 7: whitespace runs (\s*[\r\n]+ | \s+(?!\S) | \s+)
-            if (j == i && unicode::is_space(c0)) {
-                size_t w_end = i + 1;
-                while (w_end < n && unicode::is_space(cps[w_end])) ++w_end;
-
-                // Branch 5: \s*[\r\n]+ (greedy up to the LAST \r or \n in the whitespace run)
-                size_t last_nl = std::string_view::npos;
-                for (size_t k = w_end; k > i; --k) {
-                    if (cps[k - 1] == '\r' || cps[k - 1] == '\n') {
-                        last_nl = k - 1;
-                        break;
-                    }
-                }
-                if (last_nl != std::string_view::npos) {
-                    j = last_nl + 1;
-                } else if (w_end == n) {
-                    // Branch 6: \s+(?!\S) at EOF
-                    j = w_end;
-                } else if (w_end - i >= 2) {
-                    // Branch 6: \s+(?!\S) before non-whitespace leaves final space for next token
-                    j = w_end - 1;
-                } else {
-                    // Branch 7: single \s+ before non-whitespace
-                    j = i + 1;
-                }
-            }
-
-            if (j == i) j = i + 1;  // safety guarantee
+            size_t j = next_pretok_end(cps, i, n);
             bpe_encode_chunk(text.substr(offs[i], offs[j] - offs[i]), out);
             i = j;
         }
@@ -808,9 +1104,16 @@ private:
 
     std::unordered_map<std::string, int32_t> vocab_;
     std::unordered_map<uint64_t, MergeEntry> merges_;
+    std::vector<MergeNode> merge_tree_;
     std::vector<AddedToken> added_tokens_;
     std::vector<std::string> token_bytes_;
     std::vector<uint8_t> is_special_;
+    std::string sha256_hex_;
+
+    mutable bool canonical_index_ready_ = false;
+    mutable std::vector<uint8_t> self_canonical_;
+    mutable std::vector<uint8_t> tok_flags_;
+    mutable std::array<std::vector<int32_t>, 256> tokens_by_first_byte_;
 };
 
 }  // namespace slm

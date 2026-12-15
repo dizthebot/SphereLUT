@@ -295,6 +295,7 @@ void repack_fused_cpu_proj(
     int K,
     int d_block,
     int m_stages,
+    int d_draft,
     int group_size,
     SpinThreadPool& pool,
     CpuPackedProj& out
@@ -309,18 +310,29 @@ void repack_fused_cpu_proj(
     const int S_blk = group_size / d_block;
     const int n_blocks = K / d_block;
     const int n_tiles64 = (total_M + 63) / 64;
+    const int eff_d = (d_draft > 0 && d_draft < m_stages) ? d_draft : 0;
+    const int sfx_stages = m_stages - eff_d;
 
     out.M = total_M;
     out.K = K;
     out.n_grp = n_grp;
     out.S_blk = S_blk;
     out.m_stages = m_stages;
+    out.d_draft = eff_d;
     out.n_tiles64 = n_tiles64;
 
-    const size_t codes_bytes = static_cast<size_t>(n_tiles64) * n_grp * m_stages * S_blk * 64;
     const size_t scales_bytes = static_cast<size_t>(n_tiles64) * n_grp * 64;
-    out.codes_tiled.assign(codes_bytes, 0);
     out.scales_tiled.assign(scales_bytes, 0);
+    if (eff_d == 0) {
+        const size_t codes_bytes = static_cast<size_t>(n_tiles64) * n_grp * m_stages * S_blk * 64;
+        out.codes_tiled.assign(codes_bytes, 0);
+        out.codes_prefix.clear();
+        out.codes_suffix.clear();
+    } else {
+        out.codes_tiled.clear();
+        out.codes_prefix.assign(static_cast<size_t>(n_tiles64) * n_grp * eff_d * S_blk * 64, 0);
+        out.codes_suffix.assign(static_cast<size_t>(n_tiles64) * n_grp * sfx_stages * S_blk * 64, 0);
+    }
     if (any_bias) {
         out.bias.assign(total_M, 0.0f);
         int row_off = 0;
@@ -342,8 +354,16 @@ void repack_fused_cpu_proj(
         for (int tile = t0; tile < t1; ++tile) {
             const int r_base = tile * 64;
             const int r_cnt = std::min(64, total_M - r_base);
-            uint8_t* dst_c_tile = out.codes_tiled.data() + static_cast<size_t>(tile) * n_grp * m_stages * S_blk * 64;
             uint8_t* dst_s_tile = out.scales_tiled.data() + static_cast<size_t>(tile) * n_grp * 64;
+            uint8_t* dst_c_tile = (eff_d == 0)
+                ? (out.codes_tiled.data() + static_cast<size_t>(tile) * n_grp * m_stages * S_blk * 64)
+                : nullptr;
+            uint8_t* dst_p_tile = (eff_d > 0)
+                ? (out.codes_prefix.data() + static_cast<size_t>(tile) * n_grp * eff_d * S_blk * 64)
+                : nullptr;
+            uint8_t* dst_x_tile = (eff_d > 0)
+                ? (out.codes_suffix.data() + static_cast<size_t>(tile) * n_grp * sfx_stages * S_blk * 64)
+                : nullptr;
 
             for (int r = 0; r < r_cnt; ++r) {
                 int global_r = r_base + r;
@@ -355,11 +375,24 @@ void repack_fused_cpu_proj(
 
                 for (int g = 0; g < n_grp; ++g) {
                     dst_s_tile[g * 64 + r] = src_s_row[g];
-                    uint8_t* dst_cg = dst_c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
                     const uint8_t* src_cg = src_c_row + static_cast<size_t>(g * S_blk) * m_stages;
-                    for (int b = 0; b < S_blk; ++b) {
-                        for (int st = 0; st < m_stages; ++st) {
-                            dst_cg[(st * S_blk + b) * 64 + r] = src_cg[b * m_stages + st];
+                    if (eff_d == 0) {
+                        uint8_t* dst_cg = dst_c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
+                        for (int b = 0; b < S_blk; ++b) {
+                            for (int st = 0; st < m_stages; ++st) {
+                                dst_cg[(st * S_blk + b) * 64 + r] = src_cg[b * m_stages + st];
+                            }
+                        }
+                    } else {
+                        uint8_t* dst_pg = dst_p_tile + static_cast<size_t>(g) * eff_d * S_blk * 64;
+                        uint8_t* dst_xg = dst_x_tile + static_cast<size_t>(g) * sfx_stages * S_blk * 64;
+                        for (int b = 0; b < S_blk; ++b) {
+                            for (int st = 0; st < eff_d; ++st) {
+                                dst_pg[(st * S_blk + b) * 64 + r] = src_cg[b * m_stages + st];
+                            }
+                            for (int st = eff_d; st < m_stages; ++st) {
+                                dst_xg[((st - eff_d) * S_blk + b) * 64 + r] = src_cg[b * m_stages + st];
+                            }
                         }
                     }
                 }
@@ -368,20 +401,43 @@ void repack_fused_cpu_proj(
     });
 }
 
+// Helper: resolve stage code pointer for either unsplit (d_split == 0) or two-pointer split-slab (d_split > 0)
+inline const uint8_t* stage_code_ptr(
+    const uint8_t* c_prefix_tile,
+    const uint8_t* c_suffix_tile,
+    int g,
+    int st,
+    int d_split,
+    int total_stages,
+    int S_blk
+) {
+    if (d_split == 0) {
+        return c_prefix_tile + (static_cast<size_t>(g) * total_stages + st) * S_blk * 64;
+    }
+    if (st < d_split) {
+        return c_prefix_tile + (static_cast<size_t>(g) * d_split + st) * S_blk * 64;
+    }
+    const int sfx_stages = total_stages - d_split;
+    return c_suffix_tile + (static_cast<size_t>(g) * sfx_stages + (st - d_split)) * S_blk * 64;
+}
+
 // ============================================================================
 // Inner AVX-512 GEMV Tile Kernels (64 output rows per tile)
 // ============================================================================
 
 // Mode 1: AVX-512 VPERMI2W (15-bit per-group LUT -> <1e-4 precision, ~330 GB/s compute!)
 inline void gemv_tile64_vpermi2w(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const int16_t* __restrict lut_i16,
     const float* __restrict lut_grp_scale,
     const float* __restrict gammas,
     const float* __restrict fp8_lut,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
+    int run_stages,
     int S_blk,
     float* __restrict y_tile,  // 64 floats
     int valid_rows,
@@ -412,20 +468,19 @@ inline void gemv_tile64_vpermi2w(
         __m512 vsc3 = _mm512_load_ps(sc_f + 48);
 
         const int16_t* lut_g = lut_i16 + static_cast<size_t>(g * S_blk) * 128;
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
 
         __m512 grp0 = _mm512_setzero_ps();
         __m512 grp1 = _mm512_setzero_ps();
         __m512 grp2 = _mm512_setzero_ps();
         __m512 grp3 = _mm512_setzero_ps();
 
-        for (int st = 0; st < m_stages; ++st) {
+        for (int st = 0; st < run_stages; ++st) {
             __m512i i_acc0 = v_zero;
             __m512i i_acc1 = v_zero;
             __m512i i_acc2 = v_zero;
             __m512i i_acc3 = v_zero;
 
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             for (int b = 0; b < S_blk; ++b) {
                 const int16_t* lb = lut_g + b * 128;
                 __m512i l0 = _mm512_loadu_si512(lb + 0);
@@ -482,11 +537,10 @@ inline void gemv_tile64_vpermi2w(
         const uint8_t* s_g = s_tile + g * 64;
         const float g_scale = lut_grp_scale[g];
         const int16_t* lut_g = lut_i16 + static_cast<size_t>(g * S_blk) * 128;
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
         float grp[64] = {0.0f};
-        for (int st = 0; st < m_stages; ++st) {
+        for (int st = 0; st < run_stages; ++st) {
             int32_t i_acc[64] = {0};
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             for (int b = 0; b < S_blk; ++b) {
                 const int16_t* lb = lut_g + b * 128;
                 const uint8_t* cb = c_st + b * 64;
@@ -520,14 +574,17 @@ inline void gemv_tile64_vpermi2w(
 
 // Mode 2: AVX-512 VPERMI2B (7-bit Signed8Bit [-127,+127] per-group LUT -> maximum VBMI SIMD throughput!)
 inline void gemv_tile64_vpermi2b(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const int8_t* __restrict lut_i8,
     const float* __restrict lut_grp_scale,
     const float* __restrict gammas,
     const float* __restrict fp8_lut,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
+    int run_stages,
     int S_blk,
     float* __restrict y_tile,
     int valid_rows,
@@ -554,18 +611,17 @@ inline void gemv_tile64_vpermi2b(
         __m512 vsc3 = _mm512_load_ps(sc_f + 48);
 
         const int8_t* lut_g = lut_i8 + static_cast<size_t>(g * S_blk) * 128;
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
 
         __m512 grp0 = _mm512_setzero_ps();
         __m512 grp1 = _mm512_setzero_ps();
         __m512 grp2 = _mm512_setzero_ps();
         __m512 grp3 = _mm512_setzero_ps();
 
-        for (int st = 0; st < m_stages; ++st) {
+        for (int st = 0; st < run_stages; ++st) {
             __m512i i_lo = v_zero;  // 32 int16 lanes (rows 0..31), max 16*127 = 2032 << 32767!
             __m512i i_hi = v_zero;  // 32 int16 lanes (rows 32..63)
 
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             for (int b = 0; b < S_blk; ++b) {
                 const int8_t* lb = lut_g + b * 128;
                 __m512i l0 = _mm512_loadu_si512(lb + 0);
@@ -614,21 +670,24 @@ inline void gemv_tile64_vpermi2b(
         }
     }
 #else
-    (void)c_tile; (void)s_tile; (void)lut_i8; (void)lut_grp_scale; (void)gammas; (void)fp8_lut;
-    (void)n_grp; (void)m_stages; (void)S_blk; (void)y_tile; (void)valid_rows; (void)bias_tile; (void)add_to_y;
+    (void)c_prefix_tile; (void)c_suffix_tile; (void)s_tile; (void)lut_i8; (void)lut_grp_scale; (void)gammas; (void)fp8_lut;
+    (void)n_grp; (void)d_split; (void)total_stages; (void)run_stages; (void)S_blk; (void)y_tile; (void)valid_rows; (void)bias_tile; (void)add_to_y;
     throw std::runtime_error("AVX-512 VBMI not compiled in");
 #endif
 }
 
 // Mode 0: Exact FP32 L1D-cached branchless 256-entry LUT (ZERO LUT quantization error!)
 inline void gemv_tile64_fp32_exact(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const float* __restrict lut_fp32_signed256,  // [n_blocks, 256] (+LUT[0..127], -LUT[0..127])
     const float* __restrict gammas,
     const float* __restrict fp8_lut,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
+    int run_stages,
     int S_blk,
     float* __restrict y_tile,
     int valid_rows,
@@ -641,11 +700,10 @@ inline void gemv_tile64_fp32_exact(
     for (int g = 0; g < n_grp; ++g) {
         std::memset(grp, 0, sizeof(grp));
         const float* lut_g = lut_fp32_signed256 + static_cast<size_t>(g * S_blk) * 256;
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
 
-        for (int st = 0; st < m_stages; ++st) {
+        for (int st = 0; st < run_stages; ++st) {
             const float gm = gammas[st];
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             alignas(64) float st_acc[64] = {0.0f};
 
             for (int b = 0; b < S_blk; ++b) {
@@ -695,7 +753,8 @@ inline void gemv_tile64_fp32_exact(
 // Bit-identical to calling single-token GEMV BT times in sequence!
 // ============================================================================
 inline void gemm_tile64_vpermi2w_batch(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const int16_t* __restrict lut_i16_batch,      // [BT, n_blocks, 128]
     const float* __restrict lut_grp_scale_batch,  // [BT, n_grp]
@@ -704,7 +763,8 @@ inline void gemm_tile64_vpermi2w_batch(
     int BT,
     int M_stride,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
     int S_blk,
     float* __restrict y_batch_base,               // &y_batch[0 * M + r0]
     int valid_rows,
@@ -724,14 +784,13 @@ inline void gemm_tile64_vpermi2w_batch(
     const __m512i v_zero = _mm512_setzero_si512();
 
     for (int g = 0; g < n_grp; ++g) {
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
         const size_t g_lut_off = static_cast<size_t>(g * S_blk) * 128;
 
         alignas(64) float grp[kMaxBT][64];
         std::memset(grp, 0, sizeof(float) * 64 * BT);
 
-        for (int st = 0; st < m_stages; ++st) {
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+        for (int st = 0; st < total_stages; ++st) {
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             const __m512 vg = _mm512_set1_ps(gammas[st]);
 
             int t0 = 0;
@@ -856,13 +915,12 @@ inline void gemm_tile64_vpermi2w_batch(
     }
 #else
     for (int g = 0; g < n_grp; ++g) {
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
         const size_t g_lut_off = static_cast<size_t>(g * S_blk) * 128;
         float grp[kMaxBT][64];
         std::memset(grp, 0, sizeof(float) * 64 * BT);
 
-        for (int st = 0; st < m_stages; ++st) {
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+        for (int st = 0; st < total_stages; ++st) {
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             const float gm = gammas[st];
             for (int t = 0; t < BT; ++t) {
                 int32_t i_acc[64] = {0};
@@ -900,7 +958,8 @@ inline void gemm_tile64_vpermi2w_batch(
 }
 
 inline void gemm_tile64_vpermi2b_batch(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const int8_t* __restrict lut_i8_batch,
     const float* __restrict lut_grp_scale_batch,
@@ -909,7 +968,8 @@ inline void gemm_tile64_vpermi2b_batch(
     int BT,
     int M_stride,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
     int S_blk,
     float* __restrict y_batch_base,
     int valid_rows,
@@ -928,14 +988,13 @@ inline void gemm_tile64_vpermi2b_batch(
     const __m512i v_zero = _mm512_setzero_si512();
 
     for (int g = 0; g < n_grp; ++g) {
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
         const size_t g_lut_off = static_cast<size_t>(g * S_blk) * 128;
 
         alignas(64) float grp[kMaxBT][64];
         std::memset(grp, 0, sizeof(float) * 64 * BT);
 
-        for (int st = 0; st < m_stages; ++st) {
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+        for (int st = 0; st < total_stages; ++st) {
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             const __m512 vg = _mm512_set1_ps(gammas[st]);
 
             int t0 = 0;
@@ -1043,14 +1102,15 @@ inline void gemm_tile64_vpermi2b_batch(
         }
     }
 #else
-    (void)c_tile; (void)s_tile; (void)lut_i8_batch; (void)lut_grp_scale_batch; (void)gammas; (void)fp8_lut;
-    (void)BT; (void)M_stride; (void)n_grp; (void)m_stages; (void)S_blk; (void)y_batch_base; (void)valid_rows; (void)bias_tile; (void)add_to_y;
+    (void)c_prefix_tile; (void)c_suffix_tile; (void)s_tile; (void)lut_i8_batch; (void)lut_grp_scale_batch; (void)gammas; (void)fp8_lut;
+    (void)BT; (void)M_stride; (void)n_grp; (void)d_split; (void)total_stages; (void)S_blk; (void)y_batch_base; (void)valid_rows; (void)bias_tile; (void)add_to_y;
     throw std::runtime_error("AVX-512 VBMI not compiled in");
 #endif
 }
 
 inline void gemm_tile64_fp32_exact_batch(
-    const uint8_t* __restrict c_tile,
+    const uint8_t* __restrict c_prefix_tile,
+    const uint8_t* __restrict c_suffix_tile,
     const uint8_t* __restrict s_tile,
     const float* __restrict lut_fp32_batch,  // [BT, n_blocks, 256]
     const float* __restrict gammas,
@@ -1058,7 +1118,8 @@ inline void gemm_tile64_fp32_exact_batch(
     int BT,
     int M_stride,
     int n_grp,
-    int m_stages,
+    int d_split,
+    int total_stages,
     int S_blk,
     float* __restrict y_batch_base,
     int valid_rows,
@@ -1073,12 +1134,11 @@ inline void gemm_tile64_fp32_exact_batch(
     for (int g = 0; g < n_grp; ++g) {
         alignas(64) float grp[kMaxBT][64];
         std::memset(grp, 0, sizeof(float) * 64 * BT);
-        const uint8_t* c_g = c_tile + static_cast<size_t>(g) * m_stages * S_blk * 64;
 
-        for (int st = 0; st < m_stages; ++st) {
+        for (int st = 0; st < total_stages; ++st) {
             alignas(64) float st_acc[kMaxBT][64];
             std::memset(st_acc, 0, sizeof(float) * 64 * BT);
-            const uint8_t* c_st = c_g + static_cast<size_t>(st * S_blk) * 64;
+            const uint8_t* c_st = stage_code_ptr(c_prefix_tile, c_suffix_tile, g, st, d_split, total_stages, S_blk);
             for (int b = 0; b < S_blk; ++b) {
                 const uint8_t* cb = c_st + b * 64;
                 const size_t blk_lut_off = static_cast<size_t>(g * S_blk + b) * 256;
@@ -1294,6 +1354,29 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
     if (use_mips10_ && !(hdr_.flags & kFlagHasMips)) {
         throw std::runtime_error("SLM file does not contain mips10 index (re-export with --with-mips)");
     }
+    if (opts.draft_head_mode == "mips10") {
+        if (!(hdr_.flags & kFlagHasMips)) {
+            throw std::runtime_error("SLM file does not contain mips10 index for --draft-head-mode mips10");
+        }
+        draft_use_mips10_ = true;
+    } else if (opts.draft_head_mode == "fp16") {
+        draft_use_mips10_ = false;
+    } else {
+        draft_use_mips10_ = use_mips10_;
+    }
+
+    // SphereLUT v2 2D Self-Speculation config (d_draft_ == 0 keeps v1.1 unsplit single-pointer layout!)
+    if (opts.draft_stages > 0) {
+        if (opts.draft_stages >= m_stages_) {
+            throw std::runtime_error("draft_stages must be strictly less than model m_stages");
+        }
+        d_draft_ = opts.draft_stages;
+    } else {
+        d_draft_ = 0;
+    }
+    draft_layer_mask_ = compute_draft_layer_mask(num_layers_, opts.draft_layers);
+    draft_layers_active_ = 0;
+    for (uint8_t fl : draft_layer_mask_) draft_layers_active_ += static_cast<int>(fl);
 
     if (opts.lut_mode == "fp32") {
         lut_mode_id_ = 0;
@@ -1311,6 +1394,22 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
     const auto& gm_tv = slm.get_tensor("shared_gammas");
     shared_gammas_.assign(reinterpret_cast<const float*>(gm_tv.data),
                           reinterpret_cast<const float*>(gm_tv.data) + m_stages_);
+    if (std::fabs(opts.debug_perturb_gamma) > 0.0f && !shared_gammas_.empty()) {
+        shared_gammas_[0] += opts.debug_perturb_gamma;
+    }
+    // Fold closed-form prefix RMS rescaling kappa_d into d_draft_-element draft_gammas_ (0 extra FLOPs!)
+    if (d_draft_ > 0) {
+        float kappa = 1.0f;
+        if (opts.draft_kappa_mode == "rms") {
+            kappa = compute_prefix_kappa_rms(shared_gammas_, d_draft_);
+        } else if (opts.draft_kappa_mode == "custom") {
+            kappa = opts.draft_kappa_custom;
+        }
+        draft_gammas_.resize(d_draft_);
+        for (int t = 0; t < d_draft_; ++t) draft_gammas_[t] = shared_gammas_[t] * kappa;
+    } else {
+        draft_gammas_ = shared_gammas_;
+    }
     signs_mlp_ = reinterpret_cast<const float*>(slm.get_tensor("signs_mlp").data);
     embed_bf16_ = reinterpret_cast<const uint16_t*>(slm.get_tensor("embed_tokens.weight").data);
     lm_head_bf16_ = reinterpret_cast<const uint16_t*>(slm.get_tensor("lm_head.weight").data);
@@ -1345,22 +1444,23 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
         if (k_sl.bias != nullptr) {
             ly.k_bias.assign(k_sl.bias, k_sl.bias + k_sl.M);
         }
-        repack_fused_cpu_proj({q_sl, k_sl, v_sl}, hidden_size_, d_block_, m_stages_, group_size_, *pool_, ly.qkv);
+        repack_fused_cpu_proj({q_sl, k_sl, v_sl}, hidden_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.qkv);
 
         auto o_sl = load_slice("o");
-        repack_fused_cpu_proj({o_sl}, hidden_size_, d_block_, m_stages_, group_size_, *pool_, ly.o_proj);
+        repack_fused_cpu_proj({o_sl}, hidden_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.o_proj);
 
         auto gate_sl = load_slice("gate");
         auto up_sl = load_slice("up");
-        repack_fused_cpu_proj({gate_sl, up_sl}, hidden_size_, d_block_, m_stages_, group_size_, *pool_, ly.gate_up);
+        repack_fused_cpu_proj({gate_sl, up_sl}, hidden_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.gate_up);
 
         auto down_sl = load_slice("down");
-        repack_fused_cpu_proj({down_sl}, inter_size_, d_block_, m_stages_, group_size_, *pool_, ly.down);
+        repack_fused_cpu_proj({down_sl}, inter_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.down);
 
-        body_bytes += ly.qkv.codes_tiled.size() + ly.qkv.scales_tiled.size()
-                    + ly.o_proj.codes_tiled.size() + ly.o_proj.scales_tiled.size()
-                    + ly.gate_up.codes_tiled.size() + ly.gate_up.scales_tiled.size()
-                    + ly.down.codes_tiled.size() + ly.down.scales_tiled.size();
+        auto proj_bytes = [](const CpuPackedProj& p) -> size_t {
+            return p.codes_tiled.size() + p.codes_prefix.size() + p.codes_suffix.size() + p.scales_tiled.size();
+        };
+        body_bytes += proj_bytes(ly.qkv) + proj_bytes(ly.o_proj)
+                    + proj_bytes(ly.gate_up) + proj_bytes(ly.down);
     }
 
     // Optional KV-hist 2.0b metadata
@@ -1374,9 +1474,9 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
                           reinterpret_cast<const float*>(kg_tv.data) + kv_m_stages_);
     }
 
-    // Optional OptLR32 1.0b MIPS lm_head index repack
+    // Optional OptLR32 1.0b MIPS lm_head index repack (loaded if head_mode == mips10 OR draft_head_mode == mips10)
     size_t head_active_bytes = static_cast<size_t>(vocab_size_) * hidden_size_ * 2;
-    if (use_mips10_) {
+    if (use_mips10_ || draft_use_mips10_) {
         mips_.enabled = true;
         mips_.rank = static_cast<int>(hdr_.mips_rank);
         mips_.k_stages = static_cast<int>(hdr_.mips_k_stages);
@@ -1609,15 +1709,22 @@ void CpuAvx512Engine::build_lut(
     }
 }
 
-void CpuAvx512Engine::gemv_packed(const CpuPackedProj& proj, const float* x, float* y, bool add_to_y) {
+void CpuAvx512Engine::gemv_packed(const CpuPackedProj& proj, const float* x, float* y, bool add_to_y, bool use_draft) {
     build_lut(x, proj.K, buf_lut_fp32_.data(), buf_lut_i16_.data(), buf_lut_i16_sc_.data(),
               buf_lut_i8_.data(), buf_lut_i8_sc_.data());
 
     const float* fp8_lut = fp8_e4m3fn_lut().data();
-    const float* gammas = shared_gammas_.data();
+    const bool run_prefix = (use_draft && proj.d_draft > 0);
+    const int run_stages = run_prefix ? proj.d_draft : proj.m_stages;
+    const float* gammas = run_prefix ? draft_gammas_.data() : shared_gammas_.data();
     const bool has_bias = !proj.bias.empty();
-    const size_t tile_c_stride = static_cast<size_t>(proj.n_grp) * proj.m_stages * proj.S_blk * 64;
+    const int d_split = proj.d_draft;
+    const int sfx_stages = proj.m_stages - d_split;
+    const size_t tile_p_stride = static_cast<size_t>(proj.n_grp) * (d_split > 0 ? d_split : proj.m_stages) * proj.S_blk * 64;
+    const size_t tile_x_stride = static_cast<size_t>(proj.n_grp) * sfx_stages * proj.S_blk * 64;
     const size_t tile_s_stride = static_cast<size_t>(proj.n_grp) * 64;
+    const uint8_t* p_base = (d_split == 0) ? proj.codes_tiled.data() : proj.codes_prefix.data();
+    const uint8_t* x_base = (d_split == 0) ? nullptr : proj.codes_suffix.data();
 
     pool_->parallel_for([&](int tid, int nt) {
         int t0 = (proj.n_tiles64 * tid) / nt;
@@ -1625,20 +1732,21 @@ void CpuAvx512Engine::gemv_packed(const CpuPackedProj& proj, const float* x, flo
         for (int tile = t0; tile < t1; ++tile) {
             int r0 = tile * 64;
             int valid = std::min(64, proj.M - r0);
-            const uint8_t* ct = proj.codes_tiled.data() + static_cast<size_t>(tile) * tile_c_stride;
+            const uint8_t* cp = p_base + static_cast<size_t>(tile) * tile_p_stride;
+            const uint8_t* cx = x_base ? (x_base + static_cast<size_t>(tile) * tile_x_stride) : nullptr;
             const uint8_t* st = proj.scales_tiled.data() + static_cast<size_t>(tile) * tile_s_stride;
             const float* bt = has_bias ? (proj.bias.data() + r0) : nullptr;
             if (lut_mode_id_ == 1) {
-                gemv_tile64_vpermi2w(ct, st, buf_lut_i16_.data(), buf_lut_i16_sc_.data(),
-                                     gammas, fp8_lut, proj.n_grp, proj.m_stages, proj.S_blk,
+                gemv_tile64_vpermi2w(cp, cx, st, buf_lut_i16_.data(), buf_lut_i16_sc_.data(),
+                                     gammas, fp8_lut, proj.n_grp, d_split, proj.m_stages, run_stages, proj.S_blk,
                                      y + r0, valid, bt, add_to_y);
             } else if (lut_mode_id_ == 2) {
-                gemv_tile64_vpermi2b(ct, st, buf_lut_i8_.data(), buf_lut_i8_sc_.data(),
-                                     gammas, fp8_lut, proj.n_grp, proj.m_stages, proj.S_blk,
+                gemv_tile64_vpermi2b(cp, cx, st, buf_lut_i8_.data(), buf_lut_i8_sc_.data(),
+                                     gammas, fp8_lut, proj.n_grp, d_split, proj.m_stages, run_stages, proj.S_blk,
                                      y + r0, valid, bt, add_to_y);
             } else {
-                gemv_tile64_fp32_exact(ct, st, buf_lut_fp32_.data(), gammas, fp8_lut,
-                                       proj.n_grp, proj.m_stages, proj.S_blk,
+                gemv_tile64_fp32_exact(cp, cx, st, buf_lut_fp32_.data(), gammas, fp8_lut,
+                                       proj.n_grp, d_split, proj.m_stages, run_stages, proj.S_blk,
                                        y + r0, valid, bt, add_to_y);
             }
         }
@@ -1741,8 +1849,13 @@ void CpuAvx512Engine::gemm_packed_batch(const CpuPackedProj& proj, const float* 
     const float* fp8_lut = fp8_e4m3fn_lut().data();
     const float* gammas = shared_gammas_.data();
     const bool has_bias = !proj.bias.empty();
-    const size_t tile_c_stride = static_cast<size_t>(proj.n_grp) * proj.m_stages * proj.S_blk * 64;
+    const int d_split = proj.d_draft;
+    const int sfx_stages = proj.m_stages - d_split;
+    const size_t tile_p_stride = static_cast<size_t>(proj.n_grp) * (d_split > 0 ? d_split : proj.m_stages) * proj.S_blk * 64;
+    const size_t tile_x_stride = static_cast<size_t>(proj.n_grp) * sfx_stages * proj.S_blk * 64;
     const size_t tile_s_stride = static_cast<size_t>(proj.n_grp) * 64;
+    const uint8_t* p_base = (d_split == 0) ? proj.codes_tiled.data() : proj.codes_prefix.data();
+    const uint8_t* x_base = (d_split == 0) ? nullptr : proj.codes_suffix.data();
 
     pool_->parallel_for([&](int tid, int nt) {
         int t0 = (proj.n_tiles64 * tid) / nt;
@@ -1750,20 +1863,21 @@ void CpuAvx512Engine::gemm_packed_batch(const CpuPackedProj& proj, const float* 
         for (int tile = t0; tile < t1; ++tile) {
             int r0 = tile * 64;
             int valid = std::min(64, proj.M - r0);
-            const uint8_t* ct = proj.codes_tiled.data() + static_cast<size_t>(tile) * tile_c_stride;
+            const uint8_t* cp = p_base + static_cast<size_t>(tile) * tile_p_stride;
+            const uint8_t* cx = x_base ? (x_base + static_cast<size_t>(tile) * tile_x_stride) : nullptr;
             const uint8_t* st = proj.scales_tiled.data() + static_cast<size_t>(tile) * tile_s_stride;
             const float* bt = has_bias ? (proj.bias.data() + r0) : nullptr;
             if (lut_mode_id_ == 1) {
-                gemm_tile64_vpermi2w_batch(ct, st, b_lut_i16_.data(), b_lut_i16_sc_.data(),
-                                           gammas, fp8_lut, BT, proj.M, proj.n_grp, proj.m_stages, proj.S_blk,
+                gemm_tile64_vpermi2w_batch(cp, cx, st, b_lut_i16_.data(), b_lut_i16_sc_.data(),
+                                           gammas, fp8_lut, BT, proj.M, proj.n_grp, d_split, proj.m_stages, proj.S_blk,
                                            y_batch + r0, valid, bt, add_to_y);
             } else if (lut_mode_id_ == 2) {
-                gemm_tile64_vpermi2b_batch(ct, st, b_lut_i8_.data(), b_lut_i8_sc_.data(),
-                                           gammas, fp8_lut, BT, proj.M, proj.n_grp, proj.m_stages, proj.S_blk,
+                gemm_tile64_vpermi2b_batch(cp, cx, st, b_lut_i8_.data(), b_lut_i8_sc_.data(),
+                                           gammas, fp8_lut, BT, proj.M, proj.n_grp, d_split, proj.m_stages, proj.S_blk,
                                            y_batch + r0, valid, bt, add_to_y);
             } else {
-                gemm_tile64_fp32_exact_batch(ct, st, b_lut_fp32_.data(), gammas, fp8_lut,
-                                             BT, proj.M, proj.n_grp, proj.m_stages, proj.S_blk,
+                gemm_tile64_fp32_exact_batch(cp, cx, st, b_lut_fp32_.data(), gammas, fp8_lut,
+                                             BT, proj.M, proj.n_grp, d_split, proj.m_stages, proj.S_blk,
                                              y_batch + r0, valid, bt, add_to_y);
             }
         }
@@ -2028,7 +2142,7 @@ void CpuAvx512Engine::attention_step_kvhist20(
     });
 }
 
-void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float* h_out) {
+void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float* h_out, bool use_draft) {
     if (pos >= max_ctx_) {
         throw std::runtime_error("Context length exceeded max_context=" + std::to_string(max_ctx_));
     }
@@ -2051,13 +2165,14 @@ void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float*
     const int q_dim = num_q_heads_ * head_dim_;
     const int kv_dim = num_kv_heads_ * head_dim_;
 
-    // 2. Transformer layers
+    // 2. Transformer layers (skipping inactive layers cleanly via residual identity h_{l+1} = h_l in draft mode!)
     for (int l = 0; l < num_layers_; ++l) {
+        if (use_draft && d_draft_ > 0 && !draft_layer_mask_[l]) continue;
         const auto& ly = layers_[l];
 
         // Pre-attention RMSNorm + Fused QKV
         rmsnorm_avx512(buf_h_.data(), ly.norm_attn, buf_norm_.data(), hidden_size_, hdr_.rms_norm_eps);
-        gemv_packed(ly.qkv, buf_norm_.data(), buf_qkv_.data(), false);
+        gemv_packed(ly.qkv, buf_norm_.data(), buf_qkv_.data(), false, use_draft);
 
         float* q_ptr = buf_qkv_.data();
         float* k_ptr = buf_qkv_.data() + q_dim;
@@ -2074,11 +2189,11 @@ void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float*
         }
 
         // O projection + residual add into buf_h_
-        gemv_packed(ly.o_proj, buf_attn_out_.data(), buf_h_.data(), true);
+        gemv_packed(ly.o_proj, buf_attn_out_.data(), buf_h_.data(), true, use_draft);
 
         // Post-attention RMSNorm + Fused Gate+Up
         rmsnorm_avx512(buf_h_.data(), ly.norm_mlp, buf_norm_.data(), hidden_size_, hdr_.rms_norm_eps);
-        gemv_packed(ly.gate_up, buf_norm_.data(), buf_gate_up_.data(), false);
+        gemv_packed(ly.gate_up, buf_norm_.data(), buf_gate_up_.data(), false, use_draft);
 
         // SwiGLU + online down_proj Kronecker-Hadamard (signs_mlp * I x H_B)
         const float* gate = buf_gate_up_.data();
@@ -2100,14 +2215,19 @@ void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float*
         });
 
         // Down projection + residual add into buf_h_
-        gemv_packed(ly.down, buf_mlp_mid_.data(), buf_h_.data(), true);
+        gemv_packed(ly.down, buf_mlp_mid_.data(), buf_h_.data(), true, use_draft);
     }
 
-    // 3. Final RMSNorm
-    rmsnorm_avx512(buf_h_.data(), final_norm_, h_out, hidden_size_, hdr_.rms_norm_eps);
+    // 3. Final RMSNorm (optional if h_out != nullptr)
+    if (h_out != nullptr) {
+        rmsnorm_avx512(buf_h_.data(), final_norm_, h_out, hidden_size_, hdr_.rms_norm_eps);
+    }
 }
 
-void CpuAvx512Engine::forward_batch_hidden(const int32_t* token_ids, int BT, int32_t pos0, float* h_last_out) {
+void CpuAvx512Engine::forward_batch_hidden(
+    const int32_t* token_ids, int BT, int32_t pos0, float* h_last_out,
+    const uint8_t* need_h_mask, float* h_all_out
+) {
     if (pos0 + BT > max_ctx_) {
         throw std::runtime_error("Context length exceeded max_context=" + std::to_string(max_ctx_));
     }
@@ -2210,75 +2330,87 @@ void CpuAvx512Engine::forward_batch_hidden(const int32_t* token_ids, int BT, int
         gemm_packed_batch(ly.down, b_mlp_mid_.data(), b_h_.data(), BT, true);
     }
 
-    if (h_last_out != nullptr) {
+    if (h_all_out != nullptr) {
+        for (int t = 0; t < BT; ++t) {
+            if (!need_h_mask || need_h_mask[t]) {
+                rmsnorm_avx512(b_h_.data() + static_cast<size_t>(t) * hidden_size_,
+                               final_norm_, h_all_out + static_cast<size_t>(t) * hidden_size_,
+                               hidden_size_, hdr_.rms_norm_eps);
+            }
+        }
+    } else if (h_last_out != nullptr) {
         rmsnorm_avx512(b_h_.data() + static_cast<size_t>(BT - 1) * hidden_size_,
                        final_norm_, h_last_out, hidden_size_, hdr_.rms_norm_eps);
     }
 }
 
+void CpuAvx512Engine::lm_head_forward_exact_bf16(const float* h_final, float* logits_out, int32_t* greedy_out) {
+    // Exact BF16 lm_head GEMV across 8 cores (4 rows unrolled per step -> 100% DDR5 bandwidth!)
+    std::vector<float> best_val(pool_->num_threads(), -std::numeric_limits<float>::infinity());
+    std::vector<int32_t> best_id(pool_->num_threads(), 0);
+
+    pool_->parallel_for([&](int tid, int nt) {
+        int v0 = (vocab_size_ * tid) / nt;
+        int v1 = (vocab_size_ * (tid + 1)) / nt;
+        float loc_best = -std::numeric_limits<float>::infinity();
+        int32_t loc_id = v0;
+
+        int v = v0;
+#if SLM_HAS_AVX512
+        for (; v + 4 <= v1; v += 4) {
+            const uint16_t* w0 = lm_head_bf16_ + static_cast<size_t>(v + 0) * hidden_size_;
+            const uint16_t* w1 = lm_head_bf16_ + static_cast<size_t>(v + 1) * hidden_size_;
+            const uint16_t* w2 = lm_head_bf16_ + static_cast<size_t>(v + 2) * hidden_size_;
+            const uint16_t* w3 = lm_head_bf16_ + static_cast<size_t>(v + 3) * hidden_size_;
+            __m512 a0 = _mm512_setzero_ps();
+            __m512 a1 = _mm512_setzero_ps();
+            __m512 a2 = _mm512_setzero_ps();
+            __m512 a3 = _mm512_setzero_ps();
+            for (int d = 0; d < hidden_size_; d += 16) {
+                __m512 vx = _mm512_loadu_ps(h_final + d);
+                __m512 vw0 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w0 + d))), 16));
+                __m512 vw1 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w1 + d))), 16));
+                __m512 vw2 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w2 + d))), 16));
+                __m512 vw3 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w3 + d))), 16));
+                a0 = _mm512_fmadd_ps(vx, vw0, a0);
+                a1 = _mm512_fmadd_ps(vx, vw1, a1);
+                a2 = _mm512_fmadd_ps(vx, vw2, a2);
+                a3 = _mm512_fmadd_ps(vx, vw3, a3);
+            }
+            float vals[4] = {
+                _mm512_reduce_add_ps(a0),
+                _mm512_reduce_add_ps(a1),
+                _mm512_reduce_add_ps(a2),
+                _mm512_reduce_add_ps(a3),
+            };
+            for (int k = 0; k < 4; ++k) {
+                if (logits_out) logits_out[v + k] = vals[k];
+                if (vals[k] > loc_best) { loc_best = vals[k]; loc_id = v + k; }
+            }
+        }
+#endif
+        for (; v < v1; ++v) {
+            float val = dot_f32_bf16_avx512(h_final, lm_head_bf16_ + static_cast<size_t>(v) * hidden_size_, hidden_size_);
+            if (logits_out) logits_out[v] = val;
+            if (val > loc_best) { loc_best = val; loc_id = v; }
+        }
+        best_val[tid] = loc_best;
+        best_id[tid] = loc_id;
+    });
+
+    if (greedy_out) {
+        float g_best = -std::numeric_limits<float>::infinity();
+        int32_t g_id = 0;
+        for (int t = 0; t < pool_->num_threads(); ++t) {
+            if (best_val[t] > g_best) { g_best = best_val[t]; g_id = best_id[t]; }
+        }
+        *greedy_out = g_id;
+    }
+}
+
 void CpuAvx512Engine::lm_head_forward(const float* h_final, float* logits_out, int32_t* greedy_out) {
     if (!use_mips10_) {
-        // Exact BF16 lm_head GEMV across 8 cores (4 rows unrolled per step -> 100% DDR5 bandwidth!)
-        std::vector<float> best_val(pool_->num_threads(), -std::numeric_limits<float>::infinity());
-        std::vector<int32_t> best_id(pool_->num_threads(), 0);
-
-        pool_->parallel_for([&](int tid, int nt) {
-            int v0 = (vocab_size_ * tid) / nt;
-            int v1 = (vocab_size_ * (tid + 1)) / nt;
-            float loc_best = -std::numeric_limits<float>::infinity();
-            int32_t loc_id = v0;
-
-            int v = v0;
-#if SLM_HAS_AVX512
-            for (; v + 4 <= v1; v += 4) {
-                const uint16_t* w0 = lm_head_bf16_ + static_cast<size_t>(v + 0) * hidden_size_;
-                const uint16_t* w1 = lm_head_bf16_ + static_cast<size_t>(v + 1) * hidden_size_;
-                const uint16_t* w2 = lm_head_bf16_ + static_cast<size_t>(v + 2) * hidden_size_;
-                const uint16_t* w3 = lm_head_bf16_ + static_cast<size_t>(v + 3) * hidden_size_;
-                __m512 a0 = _mm512_setzero_ps();
-                __m512 a1 = _mm512_setzero_ps();
-                __m512 a2 = _mm512_setzero_ps();
-                __m512 a3 = _mm512_setzero_ps();
-                for (int d = 0; d < hidden_size_; d += 16) {
-                    __m512 vx = _mm512_loadu_ps(h_final + d);
-                    __m512 vw0 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w0 + d))), 16));
-                    __m512 vw1 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w1 + d))), 16));
-                    __m512 vw2 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w2 + d))), 16));
-                    __m512 vw3 = _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(w3 + d))), 16));
-                    a0 = _mm512_fmadd_ps(vx, vw0, a0);
-                    a1 = _mm512_fmadd_ps(vx, vw1, a1);
-                    a2 = _mm512_fmadd_ps(vx, vw2, a2);
-                    a3 = _mm512_fmadd_ps(vx, vw3, a3);
-                }
-                float vals[4] = {
-                    _mm512_reduce_add_ps(a0),
-                    _mm512_reduce_add_ps(a1),
-                    _mm512_reduce_add_ps(a2),
-                    _mm512_reduce_add_ps(a3),
-                };
-                for (int k = 0; k < 4; ++k) {
-                    if (logits_out) logits_out[v + k] = vals[k];
-                    if (vals[k] > loc_best) { loc_best = vals[k]; loc_id = v + k; }
-                }
-            }
-#endif
-            for (; v < v1; ++v) {
-                float val = dot_f32_bf16_avx512(h_final, lm_head_bf16_ + static_cast<size_t>(v) * hidden_size_, hidden_size_);
-                if (logits_out) logits_out[v] = val;
-                if (val > loc_best) { loc_best = val; loc_id = v; }
-            }
-            best_val[tid] = loc_best;
-            best_id[tid] = loc_id;
-        });
-
-        if (greedy_out) {
-            float g_best = -std::numeric_limits<float>::infinity();
-            int32_t g_id = 0;
-            for (int t = 0; t < pool_->num_threads(); ++t) {
-                if (best_val[t] > g_best) { g_best = best_val[t]; g_id = best_id[t]; }
-            }
-            *greedy_out = g_id;
-        }
+        lm_head_forward_exact_bf16(h_final, logits_out, greedy_out);
         return;
     }
 
@@ -2461,6 +2593,356 @@ void CpuAvx512Engine::lm_head_forward(const float* h_final, float* logits_out, i
             }
         }
         *greedy_out = best_v;
+    }
+}
+
+void CpuAvx512Engine::lm_head_mips_candidates(
+    const float* h_final,
+    std::vector<int32_t>& out_ids,
+    std::vector<float>& out_scores
+) {
+    // Run exact same Stage-1 + Stage-2 top-K rerank and return candidate IDs & exact BF16 logits!
+    float mu_dot = 0.0f;
+    for (int d = 0; d < hidden_size_; ++d) mu_dot += h_final[d] * mips_.mu[d];
+
+    alignas(64) float h_lr[64] = {0.0f};
+    for (int d = 0; d < hidden_size_; ++d) {
+        const float hd = h_final[d];
+        const float* br = mips_.lr_B_f32.data() + static_cast<size_t>(d) * mips_.rank;
+        for (int r = 0; r < mips_.rank; ++r) h_lr[r] += hd * br[r];
+    }
+
+    std::vector<float> h_rot(hidden_size_);
+    for (int d = 0; d < hidden_size_; ++d) h_rot[d] = h_final[d] * mips_.rot_signs[d];
+    for (int off = 0; off < hidden_size_; off += 128) fwht_ortho(h_rot.data() + off, 128);
+
+    const int G = mips_.g_cnt;
+    std::vector<int16_t> mips_lut_i16(static_cast<size_t>(G) * 128);
+    alignas(64) float tmp_lut[128];
+    float max_abs = 1e-12f;
+    std::vector<float> tmp_all(static_cast<size_t>(G) * 128);
+    for (int g = 0; g < G; ++g) {
+        build_k4_lut_block_fp32(h_rot.data() + g * 16, tmp_lut);
+        std::memcpy(tmp_all.data() + static_cast<size_t>(g) * 128, tmp_lut, sizeof(tmp_lut));
+        for (int k = 0; k < 128; ++k) max_abs = std::max(max_abs, std::fabs(tmp_lut[k]));
+    }
+    const float lut_sc = max_abs / 32767.0f;
+    const float inv_lut_sc = 32767.0f / max_abs;
+    for (size_t i = 0; i < tmp_all.size(); ++i) {
+        mips_lut_i16[i] = static_cast<int16_t>(std::lrintf(tmp_all[i] * inv_lut_sc));
+    }
+
+    const int K_rerank = std::min(mips_.top_k, vocab_size_);
+    const int nt = pool_->num_threads();
+    std::vector<std::vector<std::pair<float, int32_t>>> thread_top(nt);
+
+    pool_->parallel_for([&](int tid, int nthreads) {
+        int t0 = (mips_.v_tiles64 * tid) / nthreads;
+        int t1 = (mips_.v_tiles64 * (tid + 1)) / nthreads;
+#if SLM_HAS_AVX512
+        const __m512i v_idx_mask = _mm512_set1_epi16(0x3F);
+        const __m512i v_bit6 = _mm512_set1_epi16(0x40);
+        const __m512i v_bit7 = _mm512_set1_epi16(0x80);
+        const __m512i v_zero = _mm512_setzero_si512();
+#endif
+        auto& heap = thread_top[tid];
+        heap.reserve(K_rerank + 64);
+        auto cmp_min = [](const std::pair<float, int32_t>& a, const std::pair<float, int32_t>& b) {
+            return a.first > b.first;
+        };
+
+        for (int tile = t0; tile < t1; ++tile) {
+            int v_base = tile * 64;
+            int valid = std::min(64, vocab_size_ - v_base);
+            const uint8_t* ct = mips_.codes_tiled.data() + static_cast<size_t>(tile) * mips_.k_stages * G * 64;
+            alignas(64) float k4_arr[64];
+#if SLM_HAS_AVX512
+            __m512 k4_0 = _mm512_setzero_ps(), k4_1 = _mm512_setzero_ps();
+            __m512 k4_2 = _mm512_setzero_ps(), k4_3 = _mm512_setzero_ps();
+            for (int st = 0; st < mips_.k_stages; ++st) {
+                __m512i ia0 = v_zero, ia1 = v_zero, ia2 = v_zero, ia3 = v_zero;
+                const uint8_t* c_st = ct + static_cast<size_t>(st * G) * 64;
+                for (int g = 0; g < G; ++g) {
+                    const int16_t* lb = mips_lut_i16.data() + static_cast<size_t>(g) * 128;
+                    __m512i l0 = _mm512_loadu_si512(lb + 0);
+                    __m512i l1 = _mm512_loadu_si512(lb + 32);
+                    __m512i l2 = _mm512_loadu_si512(lb + 64);
+                    __m512i l3 = _mm512_loadu_si512(lb + 96);
+                    const uint8_t* cg = c_st + g * 64;
+
+                    __m512i c_lo = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(cg)));
+                    __m512i idx_lo = _mm512_and_si512(c_lo, v_idx_mask);
+                    __mmask32 hi_lo = _mm512_test_epi16_mask(c_lo, v_bit6);
+                    __mmask32 neg_lo = _mm512_test_epi16_mask(c_lo, v_bit7);
+                    __m512i val_lo = _mm512_mask_mov_epi16(_mm512_permutex2var_epi16(l0, idx_lo, l1), hi_lo,
+                                                           _mm512_permutex2var_epi16(l2, idx_lo, l3));
+                    val_lo = _mm512_mask_sub_epi16(val_lo, neg_lo, v_zero, val_lo);
+                    ia0 = _mm512_add_epi32(ia0, _mm512_cvtepi16_epi32(_mm512_castsi512_si256(val_lo)));
+                    ia1 = _mm512_add_epi32(ia1, _mm512_cvtepi16_epi32(_mm512_extracti64x4_epi64(val_lo, 1)));
+
+                    __m512i c_hi = _mm512_cvtepu8_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(cg + 32)));
+                    __m512i idx_hi = _mm512_and_si512(c_hi, v_idx_mask);
+                    __mmask32 hi_hi = _mm512_test_epi16_mask(c_hi, v_bit6);
+                    __mmask32 neg_hi = _mm512_test_epi16_mask(c_hi, v_bit7);
+                    __m512i val_hi = _mm512_mask_mov_epi16(_mm512_permutex2var_epi16(l0, idx_hi, l1), hi_hi,
+                                                           _mm512_permutex2var_epi16(l2, idx_hi, l3));
+                    val_hi = _mm512_mask_sub_epi16(val_hi, neg_hi, v_zero, val_hi);
+                    ia2 = _mm512_add_epi32(ia2, _mm512_cvtepi16_epi32(_mm512_castsi512_si256(val_hi)));
+                    ia3 = _mm512_add_epi32(ia3, _mm512_cvtepi16_epi32(_mm512_extracti64x4_epi64(val_hi, 1)));
+                }
+                __m512 vg = _mm512_set1_ps(mips_.gammas[st] * lut_sc);
+                k4_0 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia0), vg, k4_0);
+                k4_1 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia1), vg, k4_1);
+                k4_2 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia2), vg, k4_2);
+                k4_3 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia3), vg, k4_3);
+            }
+            _mm512_store_ps(k4_arr + 0, k4_0);
+            _mm512_store_ps(k4_arr + 16, k4_1);
+            _mm512_store_ps(k4_arr + 32, k4_2);
+            _mm512_store_ps(k4_arr + 48, k4_3);
+#else
+            std::memset(k4_arr, 0, sizeof(k4_arr));
+            for (int st = 0; st < mips_.k_stages; ++st) {
+                int32_t ia[64] = {0};
+                const uint8_t* c_st = ct + static_cast<size_t>(st * G) * 64;
+                for (int g = 0; g < G; ++g) {
+                    const int16_t* lb = mips_lut_i16.data() + static_cast<size_t>(g) * 128;
+                    const uint8_t* cg = c_st + g * 64;
+                    for (int r = 0; r < 64; ++r) {
+                        uint8_t c = cg[r];
+                        int32_t v = static_cast<int32_t>(lb[c & 0x7Fu]);
+                        ia[r] += (c & 0x80u) ? -v : v;
+                    }
+                }
+                const float gs = mips_.gammas[st] * lut_sc;
+                for (int r = 0; r < 64; ++r) k4_arr[r] += static_cast<float>(ia[r]) * gs;
+            }
+#endif
+            for (int r = 0; r < valid; ++r) {
+                int v = v_base + r;
+                const int8_t* pr = mips_.lr_P_i8 + static_cast<size_t>(v) * mips_.rank;
+                float lr_dot = 0.0f;
+                for (int j = 0; j < mips_.rank; ++j) lr_dot += h_lr[j] * static_cast<float>(pr[j]);
+                float score = mu_dot + lr_dot * mips_.lr_P_scale_f32[v] + k4_arr[r] * mips_.row_beta_f32[v];
+                if (static_cast<int>(heap.size()) < K_rerank) {
+                    heap.emplace_back(score, v);
+                    if (static_cast<int>(heap.size()) == K_rerank) std::make_heap(heap.begin(), heap.end(), cmp_min);
+                } else if (score > heap.front().first) {
+                    std::pop_heap(heap.begin(), heap.end(), cmp_min);
+                    heap.back() = {score, v};
+                    std::push_heap(heap.begin(), heap.end(), cmp_min);
+                }
+            }
+        }
+    });
+
+    std::vector<std::pair<float, int32_t>> merged;
+    merged.reserve(static_cast<size_t>(nt) * K_rerank);
+    for (auto& h : thread_top) merged.insert(merged.end(), h.begin(), h.end());
+    if (static_cast<int>(merged.size()) > K_rerank) {
+        std::nth_element(merged.begin(), merged.begin() + K_rerank, merged.end(),
+                         [](const auto& a, const auto& b) { return a.first > b.first; });
+        merged.resize(K_rerank);
+    }
+
+    out_ids.resize(merged.size());
+    out_scores.resize(merged.size());
+    pool_->parallel_for([&](int tid, int nthreads) {
+        size_t i0 = (merged.size() * tid) / nthreads;
+        size_t i1 = (merged.size() * (tid + 1)) / nthreads;
+        for (size_t idx = i0; idx < i1; ++idx) {
+            int32_t vid = merged[idx].second;
+            out_ids[idx] = vid;
+            out_scores[idx] = dot_f32_bf16_avx512(h_final, lm_head_bf16_ + static_cast<size_t>(vid) * hidden_size_, hidden_size_);
+        }
+    });
+}
+
+void CpuAvx512Engine::rollback_kv(int32_t new_pos) {
+    cur_pos_ = std::clamp(new_pos, 0, max_ctx_);
+}
+
+void CpuAvx512Engine::prefill_tokens_only(const std::vector<int32_t>& tokens,
+                                          std::vector<float>* out_last_hidden) {
+    if (tokens.empty()) return;
+    if (out_last_hidden) out_last_hidden->resize(hidden_size_);
+    const size_t n = tokens.size();
+    size_t idx = 0;
+    while (idx < n) {
+        int bt = static_cast<int>(std::min<size_t>(kCpuBatchMax, n - idx));
+        float* h_dst = (out_last_hidden && (idx + bt == n)) ? out_last_hidden->data() : nullptr;
+        if (bt >= 2) {
+            forward_batch_hidden(tokens.data() + idx, bt, cur_pos_, h_dst);
+            cur_pos_ += bt;
+        } else {
+            forward_token_hidden(tokens[idx], cur_pos_, h_dst, false);
+            ++cur_pos_;
+        }
+        idx += bt;
+    }
+}
+
+void CpuAvx512Engine::decode_step_prefix_body(int32_t token_id, std::vector<float>& out_hidden) {
+    out_hidden.resize(hidden_size_);
+    forward_token_hidden(token_id, cur_pos_, out_hidden.data(), /*use_draft=*/(d_draft_ > 0));
+    ++cur_pos_;
+}
+
+void CpuAvx512Engine::prefill_prefix_body_only(const std::vector<int32_t>& tokens, std::vector<float>& out_last_hidden) {
+    if (tokens.empty()) return;
+    out_last_hidden.resize(hidden_size_);
+    const bool use_d = (d_draft_ > 0);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        float* h_dst = (i + 1 == tokens.size()) ? out_last_hidden.data() : nullptr;
+        forward_token_hidden(tokens[i], cur_pos_, h_dst, use_d);
+        ++cur_pos_;
+    }
+}
+
+void CpuAvx512Engine::lm_head_sparse_allowed(
+    const float* h_final,
+    const std::vector<int32_t>& allowed_ids,
+    std::vector<float>& out_allowed_logits
+) {
+    const size_t n = allowed_ids.size();
+    out_allowed_logits.resize(n);
+    if (n == 0) return;
+    if (n < 64) {
+        for (size_t i = 0; i < n; ++i) {
+            int32_t vid = allowed_ids[i];
+            if (vid >= 0 && vid < vocab_size_) {
+                out_allowed_logits[i] = dot_f32_bf16_avx512(
+                    h_final, lm_head_bf16_ + static_cast<size_t>(vid) * hidden_size_, hidden_size_);
+            } else {
+                out_allowed_logits[i] = -std::numeric_limits<float>::infinity();
+            }
+        }
+        return;
+    }
+    pool_->parallel_for([&](int tid, int nt) {
+        size_t i0 = (n * tid) / nt;
+        size_t i1 = (n * (tid + 1)) / nt;
+        for (size_t i = i0; i < i1; ++i) {
+            int32_t vid = allowed_ids[i];
+            if (vid >= 0 && vid < vocab_size_) {
+                out_allowed_logits[i] = dot_f32_bf16_avx512(
+                    h_final, lm_head_bf16_ + static_cast<size_t>(vid) * hidden_size_, hidden_size_);
+            } else {
+                out_allowed_logits[i] = -std::numeric_limits<float>::infinity();
+            }
+        }
+    });
+}
+
+void CpuAvx512Engine::lm_head_for_position(
+    const float* h_final,
+    const std::vector<int32_t>* allowed_ids,
+    bool is_draft,
+    bool force_exact_fp16,
+    std::vector<int32_t>& out_cand_ids,
+    std::vector<float>& out_logits,
+    bool* out_used_sparse,
+    bool* out_used_mips_fallback
+) {
+    if (out_used_sparse) *out_used_sparse = false;
+    if (out_used_mips_fallback) *out_used_mips_fallback = false;
+
+    // 1. Dynamic-width exact sparse-allowed BF16 lm_head whenever 1 <= |M| <= 1024!
+    if (allowed_ids != nullptr && !allowed_ids->empty() && allowed_ids->size() <= 1024) {
+        out_cand_ids = *allowed_ids;
+        lm_head_sparse_allowed(h_final, out_cand_ids, out_logits);
+        if (out_used_sparse) *out_used_sparse = true;
+        return;
+    }
+
+    const bool want_mips = !force_exact_fp16 && mips_.enabled && (is_draft ? draft_use_mips10_ : use_mips10_);
+    if (!want_mips) {
+        // Exact full BF16 lm_head
+        out_cand_ids.clear();
+        out_logits.resize(vocab_size_);
+        lm_head_forward_exact_bf16(h_final, out_logits.data(), nullptr);
+        return;
+    }
+
+    // mips10 Stage-1/2 top-K rerank
+    std::vector<int32_t> m_ids;
+    std::vector<float> m_scores;
+    lm_head_mips_candidates(h_final, m_ids, m_scores);
+
+    if (allowed_ids == nullptr) {
+        out_cand_ids = std::move(m_ids);
+        out_logits = std::move(m_scores);
+        return;
+    }
+
+    // Intersect mips10 top-K with allowed_ids (allowed_ids is sorted ascending!)
+    out_cand_ids.clear();
+    out_logits.clear();
+    out_cand_ids.reserve(m_ids.size());
+    out_logits.reserve(m_ids.size());
+    for (size_t i = 0; i < m_ids.size(); ++i) {
+        if (std::binary_search(allowed_ids->begin(), allowed_ids->end(), m_ids[i])) {
+            out_cand_ids.push_back(m_ids[i]);
+            out_logits.push_back(m_scores[i]);
+        }
+    }
+    if (out_cand_ids.empty()) {
+        // Dynamic-size exact BF16 fallback over ALL allowed_ids (zero crash/NaN when mips10 misses M_j!)
+        out_cand_ids = *allowed_ids;
+        lm_head_sparse_allowed(h_final, out_cand_ids, out_logits);
+        if (out_used_sparse) *out_used_sparse = true;
+        if (out_used_mips_fallback) *out_used_mips_fallback = true;
+    }
+}
+
+void CpuAvx512Engine::verify_batch_logits(
+    const std::vector<int32_t>& tokens,
+    const std::vector<uint8_t>& need_logits,
+    const std::vector<const std::vector<int32_t>*>& allowed_masks,
+    std::vector<std::vector<float>>& out_logits,
+    std::vector<std::vector<int32_t>>& out_cand_ids,
+    bool force_exact_fp16,
+    int* out_sparse_calls,
+    int* out_full_calls,
+    int* out_mips_fallbacks,
+    std::vector<int32_t>* out_greedy_tokens,
+    int32_t active_vocab_limit
+) {
+    (void)active_vocab_limit;
+    const size_t n = tokens.size();
+    out_logits.assign(n, {});
+    out_cand_ids.assign(n, {});
+    if (out_greedy_tokens) out_greedy_tokens->assign(n, -1);
+    if (n == 0) return;
+
+    std::vector<float> h_all(n * static_cast<size_t>(hidden_size_));
+    size_t idx = 0;
+    while (idx < n) {
+        int bt = static_cast<int>(std::min<size_t>(kCpuBatchMax, n - idx));
+        if (bt >= 2) {
+            forward_batch_hidden(
+                tokens.data() + idx, bt, cur_pos_, nullptr,
+                need_logits.data() + idx,
+                h_all.data() + idx * static_cast<size_t>(hidden_size_));
+            cur_pos_ += bt;
+        } else {
+            float* h_dst = need_logits[idx] ? (h_all.data() + idx * static_cast<size_t>(hidden_size_)) : nullptr;
+            forward_token_hidden(tokens[idx], cur_pos_, h_dst, false);
+            ++cur_pos_;
+        }
+        idx += bt;
+    }
+
+    for (size_t p = 0; p < n; ++p) {
+        if (!need_logits[p]) continue;
+        const float* hp = h_all.data() + p * static_cast<size_t>(hidden_size_);
+        const std::vector<int32_t>* mask_p = (p < allowed_masks.size()) ? allowed_masks[p] : nullptr;
+        bool used_sp = false, used_fb = false;
+        lm_head_for_position(hp, mask_p, /*is_draft=*/false, force_exact_fp16,
+                             out_cand_ids[p], out_logits[p], &used_sp, &used_fb);
+        if (used_sp && out_sparse_calls) *out_sparse_calls += 1;
+        if (!used_sp && out_full_calls) *out_full_calls += 1;
+        if (used_fb && out_mips_fallbacks) *out_mips_fallbacks += 1;
     }
 }
 

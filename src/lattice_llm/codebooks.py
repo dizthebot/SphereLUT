@@ -519,16 +519,10 @@ def load_or_train_multishell(
     dev = resolve_device(device)
     cache_root = Path(cache_dir)
 
-    if name in ("K4-1st", "K4-2st", "K4-3st", "K4-4st", "K4-5st"):
+    if name in ("K4-1st", "K4-2st", "K4-3st", "K4-4st", "K4-5st", "K4-6st", "K4-7st", "K4-8st"):
         C_k4, meta0 = load_codebook("K4", device=dev)
-        stage_map = {
-            "K4-1st": [1.0],
-            "K4-2st": [1.0, 0.75],
-            "K4-3st": [1.0, 0.75, 9.0 / 16.0],
-            "K4-4st": [1.0, 0.75, 9.0 / 16.0, 27.0 / 64.0],
-            "K4-5st": [1.0, 0.75, 9.0 / 16.0, 27.0 / 64.0, 81.0 / 256.0],
-        }
-        gammas = stage_map[name]
+        n_st = int(name.split("-")[1][:-2])
+        gammas = [0.75**t for t in range(n_st)]
         return [C_k4 for _ in gammas], gammas, {
             "name": name,
             "d": 16,

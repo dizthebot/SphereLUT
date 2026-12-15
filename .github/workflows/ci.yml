@@ -38,7 +38,7 @@ jobs:
           lean --version
           out="$(lake build 2>&1)"
           printf '%s\n' "$out"
-          for mod in DualBentK4Proof.lean RmsRescalingProof.lean; do
+          for mod in DualBentK4Proof.lean RmsRescalingProof.lean SpecGrammarProof.lean; do
             mod_out="$(lake env lean -D warningAsError=true -D warn.sorry=true "$mod" 2>&1)"
             printf '%s\n' "$mod_out"
             if printf '%s\n' "$mod_out" | grep -qE 'sorryAx|Lean\.ofReduceBool|Lean\.trustCompiler'; then
@@ -46,7 +46,7 @@ jobs:
               exit 1
             fi
           done
-          for neg in neg/neg_false_kerdock_dim3.lean neg/neg_false_mse_order.lean; do
+          for neg in neg/neg_false_kerdock_dim3.lean neg/neg_false_mse_order.lean neg/neg_false_ratio_mismatch_draft.lean neg/neg_false_jump_across_branch.lean; do
             if lake env lean "$neg"; then
               echo "ERROR: negative control $neg unexpectedly passed typechecking"
               exit 1
@@ -72,4 +72,4 @@ jobs:
           python3 -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           python3 -m pip install -e ".[dev]"
           ruff check src scripts tests
-          SPHERELUT_CLI_BIN="$PWD/build/spherelut-cli" SPHERELUT_BENCH_BIN="$PWD/build/spherelut-bench" pytest -q tests/test_stage0_math.py tests/test_eval_and_kv.py tests/test_stage5_streaming.py tests/test_stage5_qat.py tests/test_stage5_runtime.py
+          SPHERELUT_CLI_BIN="$PWD/build/spherelut-cli" SPHERELUT_BENCH_BIN="$PWD/build/spherelut-bench" pytest -q tests/test_stage0_math.py tests/test_eval_and_kv.py tests/test_stage5_streaming.py tests/test_stage5_qat.py tests/test_stage5_runtime.py tests/test_spec_grammar_cpu.py

@@ -1,0 +1,102 @@
+{
+  "schema_version": "spherelut_v2_branch1c_draft_0p5b_v1",
+  "model_id": "Qwen/Qwen2.5-0.5B",
+  "stages": 8,
+  "bpd_tag": "4.06b",
+  "quiescence_preflight": {
+    "eff_sm_pct": 0.0,
+    "free_mib": 14969.0,
+    "used_mib": 1093.0,
+    "total_mib": 16376.0,
+    "power_w": 36.0,
+    "ollama_size_vram": 0
+  },
+  "stage1_bf16_distill": {
+    "before": {
+      "val_kl_7b": 0.51832,
+      "val_ce": 2.99363,
+      "val_top1_agree_7b": 0.66279,
+      "val_tokens": 16352.0
+    },
+    "after": {
+      "val_kl_7b": 0.51831,
+      "val_ce": 2.98747,
+      "val_top1_agree_7b": 0.66469,
+      "val_tokens": 16352.0
+    },
+    "steps": 80,
+    "wall_s": 55.37
+  },
+  "stage3_packed_ste_qat": {
+    "before": {
+      "val_kl_7b": 0.60093,
+      "val_ce": 3.07197,
+      "val_top1_agree_7b": 0.63081,
+      "val_tokens": 16352.0
+    },
+    "after": {
+      "val_kl_7b": 0.59109,
+      "val_ce": 3.06439,
+      "val_top1_agree_7b": 0.6354,
+      "val_tokens": 16352.0
+    },
+    "steps": 80,
+    "total_code_flips": 0,
+    "codebook_max_abs_drift": 0.0,
+    "wall_s": 208.8
+  },
+  "wt2": {
+    "ppl": 14.552784272252252,
+    "ppl_second_half": 13.023191990648254,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "parity": {
+    "q_proj": 0.0,
+    "k_proj": 0.0,
+    "v_proj": 0.0,
+    "o_proj": 0.0,
+    "gate_proj": 0.0,
+    "up_proj": 0.0,
+    "down_proj": 0.0,
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0
+  },
+  "peak_vram_gib": 5.472,
+  "out_ckpt": "C:\\Antigravity\\SphereLUT\\results\\v2\\ckpt_0p5b_k4_8st_distill7b",
+  "out_slm": "C:\\Antigravity\\SphereLUT\\results\\v2\\qwen25_0p5b_k4_8st_distill7b.slm",
+  "out_slm_gib": 0.6977,
+  "slm_export": {
+    "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2\\qwen25_0p5b_k4_8st_distill7b.slm",
+    "file_bytes": 749174272,
+    "file_gib": 0.6977,
+    "num_tensors": 470,
+    "sha256": "8e1eb48151d2c7a3254705513ada33675f374db55f27945f3f5146fe86a11532",
+    "is_exact_k4_fwht": true,
+    "with_kvhist": false,
+    "with_mips": true,
+    "mips_meta": {
+      "enabled": true,
+      "variant": "OptLR32_K4_1.0b",
+      "rank": 32,
+      "k_stages": 2,
+      "gammas": [
+        1.0,
+        0.75
+      ],
+      "top_k": 512,
+      "rot_mode": "block128_fwht",
+      "index_mib": 21.506,
+      "build_wall_s": 0.51,
+      "parity_probe_recall": {
+        "probe_tokens": 64,
+        "top_k": 512,
+        "top1_in_topk_recall": 1.0
+      }
+    },
+    "wall_s": 1.88
+  },
+  "holdout_manifest_sha256": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "wall_s": 490.23
+}

@@ -5,7 +5,7 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Release v1.1.0"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v1.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v1.1.0"></a>
   <a href="https://doi.org/10.5281/zenodo.25181077"><img src="https://img.shields.io/badge/v1.1.0_DOI-10.5281%2Fzenodo.25181077-01AD57?style=flat-square" alt="Zenodo v1.1.0 DOI"></a>
   <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
@@ -43,7 +43,8 @@ Rather than unpacking low-bit weights back to FP16/BF16 registers before matrix 
 - **Ryzen 7 9800X3D (Zen 5 AVX-512 `VPERMI2W`, 8T) Decode vs `llama.cpp`**:
   - `Qwen2.5-7B`: **`39.72 tok/s`** (`3x K(4)`), **`32.25 tok/s`** (`8D-MS-128`), **`31.35 tok/s`** (`4x K(4)`), **`25.94 tok/s`** (`5x K(4)`) — **1.57×–2.94× faster** than `llama.cpp` (`13.50–20.56 tok/s`).
   - `Qwen2.5-3B 8D-MS-128`: **`72.59 tok/s`** (`S=0`) / **`50.31 tok/s`** (`S=4096`) — **1.59×–2.35× faster** than `llama.cpp` (`30.85–45.64 tok/s`), fitting in **`0.785 GiB`** active RAM with `kvhist20`.
-- **11 Pure `Init/Std`-Only Lean 4.36.0 Theorems + 2 Negative Controls**: Zero Mathlib, zero `sorry`, zero `native_decide`, zero custom axioms ([`lean/DualBentK4Proof.lean`](lean/DualBentK4Proof.lean), [`lean/RmsRescalingProof.lean`](lean/RmsRescalingProof.lean), [`lean/neg/`](lean/neg/)).
+- **SphereLUT v2.0 (`SpecGrammarLUT`) — Speculative, JSON-Schema & CRANE Decoding**: Following honest KG0 falsification of truncated-stage self-speculation (`SELF_SPEC_FALSIFIED`), pairing `Qwen2.5-7B 5x K(4)` (exact `fp16` `lm_head`) with a `0.6977 GiB` distilled `Qwen2.5-0.5B 8x K(4)` `.slm` v1 draft (`3.85 GiB` combined VRAM), Canonical-BPE Byte-DFA masking, deterministic `|M(s)| == 1` Jump-Forward Fused `F+D` verification, and CRANE `<think>...</think>` reasoning delivers **`1.503×`** free-text speedup (`236.82` vs `157.53 tok/s`), **`1.812×`** structured JSON+CRANE speedup (`256.20` vs `141.37 tok/s`), **`260.83 tok/s`** JSON-only (**`3.12×–3.64×`** faster than `llama.cpp --json-schema`), **`50/50` (`100%`)** valid JSON (`0` non-canonical BPE), **`+90.62 pp`** CRANE accuracy recovery (`6.25% -> 96.88%`, `N=64`), **`0`** greedy token mismatches, and **`4/4` `TRUSTED`** live GPU `MicroOre v2` Z3 `--serve` verification.
+- **20 Pure `Init/Std`-Only Lean 4.36.0 Theorems + 4 Negative Controls**: Zero Mathlib, zero `sorry`, zero `native_decide`, zero custom axioms ([`lean/DualBentK4Proof.lean`](lean/DualBentK4Proof.lean), [`lean/RmsRescalingProof.lean`](lean/RmsRescalingProof.lean), [`lean/SpecGrammarProof.lean`](lean/SpecGrammarProof.lean), [`lean/neg/`](lean/neg/)).
 
 ---
 
@@ -109,6 +110,18 @@ Pre-quantized Stage 5.2 QAT `.slm` binaries + `tokenizer.json` (`Apache-2.0`, de
 ./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --head-mode mips10 --serve --host 127.0.0.1 --port 8080
 
+# Exact speculative + JSON-Schema / CRANE decoding (v2.0 SpecGrammarLUT):
+./build/spherelut-cli --model qwen25_7b_k4_5st_2.56b_qat.slm \
+  --draft-model qwen25_0p5b_k4_8st_distill7b.slm --draft-k 2 \
+  --backend cuda --head-mode fp16 --draft-head-mode mips10 \
+  --crane --max-think-tokens 256 \
+  --json-schema '{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"],"additionalProperties":false}' \
+  --prompt "Compute 12 + 5, then multiply by 3." --n-predict 320
+
+# Compile and self-check a JSON-Schema Canonical-BPE Byte-DFA on CPU (zero GPU):
+./build/spherelut-cli --tokenizer tokenizer.json --grammar-check \
+  --json-schema '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}'
+
 # Exact token-ID JSON parity mode (backward compatible with v1.0.0):
 ./build/spherelut-cli --model qwen25_7b_k4_4st_2.06b_qat.slm \
   --backend cuda --kv-mode fp16 --head-mode mips10 --verify-sha256 \
@@ -125,28 +138,45 @@ Pre-quantized Stage 5.2 QAT `.slm` binaries + `tokenizer.json` (`Apache-2.0`, de
 ### 3. Verify Lean 4.36.0 Proofs & Unit/Parity Test Suite
 
 ```bash
-# Kernel-check all 11 Lean 4.36.0 theorems + confirm both negative controls fail:
+# Kernel-check all 20 Lean 4.36.0 theorems + confirm all 4 negative controls fail:
 cd lean && lake build
 lake env lean -D warningAsError=true -D warn.sorry=true DualBentK4Proof.lean
 lake env lean -D warningAsError=true -D warn.sorry=true RmsRescalingProof.lean
+lake env lean -D warningAsError=true -D warn.sorry=true SpecGrammarProof.lean
 ! lake env lean neg/neg_false_kerdock_dim3.lean
 ! lake env lean neg/neg_false_mse_order.lean
+! lake env lean neg/neg_false_ratio_mismatch_draft.lean
+! lake env lean neg/neg_false_jump_across_branch.lean
 
-# Run Python unit, QAT, streaming, and standalone C++ runtime parity tests:
+# Run Python unit, QAT, streaming, grammar/spec, and standalone C++ runtime parity tests:
 pytest -q
 ```
 
 ---
 
-## What's New in v1.1.0 & Remaining Trade-Offs
+## What's New in v2.0.0 (`SpecGrammarLUT`) & v1.1.0
 
-- **Fused `sm_89` Tensor-Core WMMA Prefill (`--prefill-mode auto|wmma|lut`, `BT >= 32`):** Replaces LUT-only prefill with spill-free 256-thread `BM=64, BN=128` on-the-fly `LDS.128 + fma.rn.f16x2` dequantization into `mma.sync.aligned.m16n8k16` (**`4.09×–5.74×`** paired `pp512` speedup: **`2,127–2,315 tok/s`** on 7B, **`3,259 tok/s`** on 3B, zero cuBLAS; `cos = 0.99999976` and `128/128` greedy parity on 7B `4x K(4)` at `BT=145`; `100%` `.slm` v1 compatible). Full 5-checkpoint table in [`docs/v1.1.0_release_notes.md`](docs/v1.1.0_release_notes.md) and [`results/stage5/runtime/v110_quiescent_summary.md`](results/stage5/runtime/v110_quiescent_summary.md).
-- **Split-S FlashDecoding + Batched Prefill for `kvhist20`:** 16-split online-softmax FlashDecoding exploiting exact histogram linearity + coalesced FP32 `RoPE_T` + 7× fewer encoder barriers delivers **`11.14×–18.65×`** faster `kvhist20` `pp512` (`1,608–2,893 tok/s`), **`2.68×–5.37×`** faster `4K` decode (`96.3–119.2 tok/s`), and **`4.40×–8.36×`** faster `16K` decode (`45.2–58.5 tok/s`) while keeping **7.51×** 16K KV compression (`906.5 -> 120.6 MiB` on 7B; `2.67–3.38 GiB` peak 16K VRAM on 7B, `1.53 GiB` on 3B).
-- **Zero-Dependency Built-In Qwen2.5 BPE Tokenizer, Chat REPL & Loopback OpenAI HTTP Server:** `bpe_tokenizer.hpp` (`203/203 = 100%` exact match vs `transformers.AutoTokenizer`), `sampler.hpp`, and `http_server.hpp` (`--prompt`, `--chat`, `--serve`), plus runtime-dispatched x86 SHA-NI (`2.0×–4.1×` faster verified `.slm` startup: `2.10–2.46 s` warm).
+Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](docs/v2.0.0_release_notes.md) and [`results/v2/v200_quiescent_scorecard.md`](results/v2/v200_quiescent_scorecard.md).
+
+### SphereLUT v2.0.0 Quiescent Triple-Gate Summary (`Qwen2.5-7B 5x K(4)`, Exact `fp16` `lm_head`, 5 Repeats)
+
+| Benchmark / Gate | Baseline | SphereLUT v2 (`SpeculativePairEngine`, `K=2`) | Gain / Verdict |
+| :--- | ---: | ---: | :--- |
+| **Gate 1 — Free-Text (32p)** vs `v1.1` (`--no-sparse-lm-head`) | `157.53 tok/s` | **`236.82 tok/s`** | **`1.503×`** `[1.436, 1.572]`, `p=0.00020`, `0` mismatches |
+| **Gate 1 — Structured JSON+CRANE Fused `F+D` (32p)** vs `v1.1` | `141.37 tok/s` | **`256.20 tok/s`** | **`1.812×`** `[1.769, 1.863]`, `p=0.00020`, `0` mismatches |
+| **Gate 1 — Structured JSON-Only (16p)** vs `v1.1` | `135.89 tok/s` | **`260.83 tok/s`** | **`1.919×`** `[1.827, 2.036]`, `p=0.00020`, `0` mismatches |
+| **Gate 2 — JSON-Schema vs `llama.cpp`** (`IQ2_XS` / `Q2_K` / `Q4_K_M`) | `83.48` / `75.52` / `71.63 tok/s` | **`260.83 tok/s`** (`3.85 GiB` VRAM) | **`3.12×` / `3.45×` / `3.64×`** (`100.0%` valid JSON) |
+| **Gate 3 — 50-Schema Live Compliance & Canonical BPE** | — | **`50/50` (`100.0%`)** | **`0`** non-canonical BPE emissions |
+| **Gate 4 — Locked CRANE (`N=64`, `max_think=256`)** | `4/64` (`6.25%`) strict JSON | **`62/64` (`96.88%`)** CRANE | **`+90.62 pp`** `[82.81, 96.88]`, `p=0.00020` |
+| **Live GPU `MicroOre v2` Z3 `--serve` Harness** | — | **`4/4` `TRUSTED`** | `2/2` HTTP `400` fail-closed, `4/4` Z3 controls, `kv_isolation` |
+
+- **Honest KG0 Falsification → `SpeculativePairEngine` (`v2.0.0`):** Zero-shot and post-Matryoshka-QAT (`d=3, L=21`) self-speculation peaked at `alpha_acc = 0.2400` / `0.720×` (`SELF_SPEC_FALSIFIED`; [`results/v2/kg0_prefix_acceptance.json`](results/v2/kg0_prefix_acceptance.json), [`results/v2/kg0_post_qat.json`](results/v2/kg0_post_qat.json)). Pivoting to a distilled `0.6977 GiB` `Qwen2.5-0.5B 8x K(4)` `.slm` v1 draft (`results/v2/draft_0p5b_k4_8st_report.json`) unlocked `alpha_acc = 0.7148`, `r_hat = 0.1611`, `b_hat = 1.2467`, and `0` greedy mismatches in `3.85 GiB` combined VRAM.
+- **Canonical-BPE Byte-DFA + Jump-Forward + CRANE (`v2.0.0`):** `runtime/grammar_engine.hpp` + `runtime/spec_decoder.hpp` enforce exact Canonical-BPE masking, instant `out_degree >= 65` `wide_greedy_hint` string acceleration, deterministic `|M(s)| == 1` Jump-Forward Fused `F+D` verification, sparse active-row BF16 `lm_head`, and CRANE `<think>...</think>` phased reasoning across CLI and OpenAI `--serve`.
+- **Fused `sm_89` Tensor-Core WMMA Prefill, Split-S `kvhist20`, Built-In BPE/HTTP & SHA-NI (`v1.1.0`):** `4.09×–5.74×` faster `pp512` (`2,127–2,315 tok/s` on 7B, `3,259 tok/s` on 3B, zero cuBLAS), 16-split online-softmax `kvhist20` FlashDecoding (`45.2–58.5 tok/s` at 16K with `7.51×` KV compression), zero-dep Qwen2.5 BPE (`203/203` exact match), ChatML REPL, loopback OpenAI HTTP/SSE server, and x86 SHA-NI (`2.0×–4.1×` faster verified `.slm` startup). Full 5-checkpoint table in [`docs/v1.1.0_release_notes.md`](docs/v1.1.0_release_notes.md) and [`results/stage5/runtime/v110_quiescent_summary.md`](results/stage5/runtime/v110_quiescent_summary.md).
 - **Remaining Trade-Offs:**
-  1. **Multi-Thousand-Token Prefill vs cuBLAS:** Zero-SDK NVRTC WMMA cuts `pp512` to `157–241 ms`, while double-buffered cuBLAS FP16 GEMM (`llama.cpp` `5.4–7.3k tok/s`) still leads on very long prompts (`cp.async` pipelining planned for `v1.2.0`).
+  1. **Multi-Thousand-Token Prefill vs cuBLAS:** Zero-SDK NVRTC WMMA cuts `pp512` to `157–241 ms`, while double-buffered cuBLAS FP16 GEMM (`llama.cpp` `5.4–7.3k tok/s`) still leads on very long prompts.
   2. **`.slm` v1 Disk Footprint vs Active Memory:** `.slm` v1 retains BF16 `embed_tokens` + `lm_head` (`2.04 GiB` on 7B) alongside the `1.19–1.95 GiB` packed body (`3.29–4.05 GiB` on disk). With `--head-mode mips10`, CPU touches only the `70.4 MiB` index + top-512 rows (`2.14–2.90 GiB` active 7B RAM, `0.785 GiB` on 3B with `kvhist20`).
-  3. **Base Checkpoints (Wave 2 `-Instruct` Planned):** All 5 current HuggingFace `.slm` files are strictly base `Qwen2.5-7B`/`3B` for apples-to-apples WT2 benchmarking; a `Qwen2.5-7B-Instruct` QAT `.slm` is queued for Wave 2 (`v1.2.0`).
+  3. **Base Checkpoints (Wave 2 `-Instruct` Planned):** All 5 current HuggingFace `.slm` files are strictly base `Qwen2.5-7B`/`3B` for apples-to-apples WT2 benchmarking; `-Instruct` QAT checkpoints and the `0.5B 8x K(4)` draft `.slm` release upload are staged separately.
 
 ---
 
@@ -154,13 +184,13 @@ pytest -q
 
 | Directory | Contents | License |
 |---|---|---|
-| [`runtime/`](runtime/) | Zero-Python C++20 engine (`slm_format.hpp` + SHA-NI, AVX-512 + scalar CPU, dynamic NVRTC `sm_89` CUDA + WMMA + Split-S `kvhist20`, `bpe_tokenizer.hpp`, `sampler.hpp`, `http_server.hpp`, CLI/bench) | `MIT OR Apache-2.0` |
-| [`lean/`](lean/) | 11 `Init/Std`-only Lean 4.36.0 theorems (`DualBentK4Proof.lean`, `RmsRescalingProof.lean`) + 2 negative controls in `lean/neg/` | `MIT OR Apache-2.0` |
-| [`src/lattice_llm/`](src/lattice_llm/) | Codebooks, Paley/Cayley rotations, Block-LDLQ, Sparse-Logit Group STE QAT, `OptLR32` MIPS, `kvhist20` | `MIT OR Apache-2.0` |
-| [`scripts/`](scripts/) | Stage 0–5 pipelines, `.slm` exporter, 128-token parity harness, `run_prompt.py`, HuggingFace upload helper | `MIT OR Apache-2.0` |
-| [`tests/`](tests/) | 70 unit, math, QAT, streaming, BPE/HTTP server, and bare-env C++/CUDA runtime parity tests (`pytest`) | `MIT OR Apache-2.0` |
+| [`runtime/`](runtime/) | Zero-Python C++20 engine (`slm_format.hpp` + SHA-NI, AVX-512 + scalar CPU, dynamic NVRTC `sm_89` CUDA + WMMA + Split-S `kvhist20` + batch-4/8-stage verify, `grammar_engine.hpp`, `spec_decoder.hpp`, `bpe_tokenizer.hpp`, `sampler.hpp`, `http_server.hpp`, CLI/bench) | `MIT OR Apache-2.0` |
+| [`lean/`](lean/) | 20 `Init/Std`-only Lean 4.36.0 theorems (`DualBentK4Proof.lean`, `RmsRescalingProof.lean`, `SpecGrammarProof.lean`) + 4 negative controls in `lean/neg/` | `MIT OR Apache-2.0` |
+| [`src/lattice_llm/`](src/lattice_llm/) | Codebooks (`K4` up to 8 stages), Paley/Cayley rotations, Block-LDLQ, Sparse-Logit Group STE QAT, `OptLR32` MIPS, `kvhist20` | `MIT OR Apache-2.0` |
+| [`scripts/`](scripts/) | Stage 0–6 pipelines, `.slm` exporter, 0.5B draft distillation, KG0/Branch 1C/Triple-Gate sweeps, `MicroOre v2` Z3 `--serve` harness, 128-token parity harness, HF upload helper | `MIT OR Apache-2.0` |
+| [`tests/`](tests/) | Unit, math, QAT, streaming, Canonical-BPE grammar/speculative/CRANE CPU+CUDA, BPE/HTTP server, and bare-env runtime parity tests (`pytest`) | `MIT OR Apache-2.0` |
 | [`cpu/`](cpu/), [`cuda/`](cuda/) | Stage 4 bare-metal Zen 5 AVX-512 and Cold-L2 `sm_89` silicon microbenchmarks | `MIT OR Apache-2.0` |
-| [`results/`](results/) | Trained spherical codebooks (`codebooks_trained/`, `codebooks_base/`) and raw Stage 0–5 scorecards & JSON logs | `CC0-1.0` |
+| [`results/`](results/) | Trained spherical codebooks (`codebooks_trained/`, `codebooks_base/`), raw Stage 0–5 scorecards, and `results/v2/` KG0/Branch 1C/Triple-Gate/`MicroOre v2` JSON logs | `CC0-1.0` |
 | [`paper/`](paper/) | arXiv-ready LaTeX preprint source (`paper/main.tex`) | `CC-BY-4.0` |
 | [`hf/`](hf/) | Apache-2.0 HuggingFace model card and SHA-256 manifest for the 5 hero Stage 5.2 QAT `.slm` binaries | `Apache-2.0` |
 

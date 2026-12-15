@@ -1,7 +1,9 @@
 #include "bpe_tokenizer.hpp"
+#include "grammar_engine.hpp"
 #include "http_server.hpp"
 #include "sampler.hpp"
 #include "slm_format.hpp"
+#include "spec_decoder.hpp"
 #include "spherelut_avx512_decode.hpp"
 #include "spherelut_cuda_engine.hpp"
 #include "spherelut_engine.hpp"
@@ -150,6 +152,18 @@ void write_text_atomic(const std::filesystem::path& path, const std::string& con
     }
 }
 
+std::string read_text_file_or_inline(const std::string& val) {
+    if (!val.empty() && val[0] == '@') {
+        std::filesystem::path p(val.substr(1));
+        std::ifstream ifs(p, std::ios::binary);
+        if (!ifs) throw std::runtime_error("Failed to open file: " + p.string());
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        return ss.str();
+    }
+    return val;
+}
+
 void print_usage(const char* prog) {
     std::cerr
         << "SphereLUT / Dual-Bent K(4) Standalone Zero-Python C++20 Runtime\n"
@@ -176,6 +190,25 @@ void print_usage(const char* prog) {
         << "  --dump-logits <bin>         Write post-prefill FP32 [vocab_size] logits to binary file\n"
         << "  --kv-mode fp16|kvhist20     KV cache mode (default: fp16)\n"
         << "  --head-mode fp16|mips10     lm_head mode (default: fp16)\n"
+        << "  --draft-head-mode auto|fp16|mips10 Draft lm_head mode (default: auto)\n"
+        << "  --draft-stages <d>          2D self-speculation stage prefix d in [1..S-1] (0=off)\n"
+        << "  --draft-layers <L>          2D self-speculation active draft layer count (0=all)\n"
+        << "  --draft-k <K>               Speculative draft steps K per verify batch (0=off)\n"
+        << "  --draft-kappa <rms|ones|F>  Prefix RMS rescaler mode or float value (default: rms)\n"
+        << "  --draft-model <file.slm>    Optional separate draft .slm (SpeculativePairEngine)\n"
+        << "  --json-schema <json|@file>  JSON-Schema constrained decoding (Byte-DFA + Canonical BPE)\n"
+        << "  --regex <pattern>           Regular-expression constrained decoding\n"
+        << "  --crane                     Enable CRANE <think>...</think> phased reasoning\n"
+        << "  --max-think-tokens <N>      Deterministic Jump-Forward </think> cutoff (default: 256)\n"
+        << "  --no-jump-forward           Disable |M(s)|==1 Jump-Forward (parity/ablation)\n"
+        << "  --no-sparse-lm-head         Disable v2 sparse BF16 lm_head (v1.1 baseline ablation)\n"
+        << "  --force-immediate-prefill   Force Case A Immediate-Prefill F over Fused F+D (ablation)\n"
+        << "  --grammar-check             Compile grammar + run CPU canonical-BPE self-check and exit\n"
+        << "  --verify-gemm-parity        Compare sequential GEMV vs batched verify GEMM logits\n"
+        << "  --batch-prompts <file.jsonl> Evaluate JSONL batch of prompts reusing loaded engine\n"
+        << "  --debug-perturb-gamma <F>   Negative-control: perturb stage-0 gamma by F\n"
+        << "  --debug-rollback-offset <N> Negative-control: inject KV rollback offset N\n"
+        << "  --debug-ratio-mismatch      Negative-control: unnormalized Q_raw ratio mismatch\n"
         << "  --lut-mode auto|fp32|i16|i8 CPU LUT mode (default: auto=i16 VPERMI2W)\n"
         << "  --prefill-mode auto|wmma|lut GPU prefill mode (default: auto=WMMA for BT>=32)\n"
         << "  --verify-sha256             Enforce SHA-256 verification on load (default: ON)\n"
@@ -215,9 +248,18 @@ int main(int argc, char** argv) {
         std::string contexts_str = "128,1024,4096";
         std::string serve_host = "127.0.0.1";
         int serve_port = 8080;
+        std::string draft_model_path;
+        std::string json_schema_arg;
+        std::string regex_arg;
+        std::string batch_prompts_path;
+        bool crane_mode = false;
+        int max_think_tokens = 256;
+        bool grammar_check = false;
+        bool verify_gemm_parity = false;
 
         slm::RunOptions opts;
         slm::SamplingParams sampling;
+        slm::SpecDecodeConfig spec_cfg;
         int n_predict = 16;
         bool explicit_n_predict = false;
         bool has_prompt_text = false;
@@ -269,6 +311,33 @@ int main(int argc, char** argv) {
             else if (arg == "--dump-logits") dump_logits_path = need_val("--dump-logits");
             else if (arg == "--kv-mode") opts.kv_mode = need_val("--kv-mode");
             else if (arg == "--head-mode") opts.head_mode = need_val("--head-mode");
+            else if (arg == "--draft-head-mode") opts.draft_head_mode = need_val("--draft-head-mode");
+            else if (arg == "--draft-stages") opts.draft_stages = std::stoi(need_val("--draft-stages"));
+            else if (arg == "--draft-layers") opts.draft_layers = std::stoi(need_val("--draft-layers"));
+            else if (arg == "--draft-k") spec_cfg.draft_k = std::stoi(need_val("--draft-k"));
+            else if (arg == "--draft-kappa") {
+                std::string kv = need_val("--draft-kappa");
+                if (kv == "rms" || kv == "ones") {
+                    opts.draft_kappa_mode = kv;
+                } else {
+                    opts.draft_kappa_mode = "custom";
+                    opts.draft_kappa_custom = std::stof(kv);
+                }
+            }
+            else if (arg == "--draft-model") draft_model_path = need_val("--draft-model");
+            else if (arg == "--json-schema") json_schema_arg = read_text_file_or_inline(need_val("--json-schema"));
+            else if (arg == "--regex") regex_arg = need_val("--regex");
+            else if (arg == "--crane") crane_mode = true;
+            else if (arg == "--max-think-tokens") max_think_tokens = std::stoi(need_val("--max-think-tokens"));
+            else if (arg == "--no-jump-forward") spec_cfg.enable_jump_forward = false;
+            else if (arg == "--no-sparse-lm-head") spec_cfg.enable_sparse_lm_head = false;
+            else if (arg == "--force-immediate-prefill") spec_cfg.force_immediate_prefill = true;
+            else if (arg == "--grammar-check") grammar_check = true;
+            else if (arg == "--verify-gemm-parity") verify_gemm_parity = true;
+            else if (arg == "--batch-prompts") batch_prompts_path = need_val("--batch-prompts");
+            else if (arg == "--debug-perturb-gamma") opts.debug_perturb_gamma = std::stof(need_val("--debug-perturb-gamma"));
+            else if (arg == "--debug-rollback-offset") spec_cfg.debug_rollback_offset = std::stoi(need_val("--debug-rollback-offset"));
+            else if (arg == "--debug-ratio-mismatch") spec_cfg.debug_ratio_mismatch = true;
             else if (arg == "--lut-mode") opts.lut_mode = need_val("--lut-mode");
             else if (arg == "--prefill-mode") opts.prefill_mode = need_val("--prefill-mode");
             else if (arg == "--verify-sha256") verify_sha256 = true;
@@ -322,6 +391,102 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+        // Pure-CPU Grammar Compilation + Canonical BPE Self-Check mode (ZERO model or GPU needed!)
+        if (grammar_check) {
+            if (tokenizer_path.empty()) throw std::runtime_error("--grammar-check requires --tokenizer <tokenizer.json>");
+            slm::BpeTokenizer tok;
+            tok.load(std::filesystem::path(tokenizer_path));
+            slm::GrammarConfig gcfg;
+            gcfg.json_schema = json_schema_arg;
+            gcfg.regex_pattern = regex_arg;
+            gcfg.crane = crane_mode;
+            gcfg.max_think_tokens = max_think_tokens;
+            auto t0 = std::chrono::steady_clock::now();
+            auto g = slm::CompiledGrammar::compile(tok, gcfg);
+            double compile_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+            // Compute initial Jump-Forward chain and optionally verify --prompt string acceptance & canonicality
+            slm::GrammarState st = g.initial_state();
+            std::vector<int32_t> init_forced;
+            slm::CompiledGrammar::MaskQuery mq;
+            g.query_allowed(st, mq, false);
+            int init_allowed_cnt = mq.unconstrained ? -1 : static_cast<int>(mq.allowed.size());
+            while (!mq.unconstrained && mq.allowed.size() == 1 && init_forced.size() < 64) {
+                int32_t ft = mq.allowed[0];
+                if (tok.is_eos(ft)) break;
+                init_forced.push_back(ft);
+                st = g.step(st, ft);
+                g.query_allowed(st, mq, false);
+            }
+
+            // Deterministic seeded random walk over legal canonical tokens to prove 0 dead ends & 100% canonicality
+            std::mt19937_64 walk_rng(sampling.seed);
+            slm::GrammarState ws = g.initial_state();
+            std::vector<int32_t> walk_ids;
+            std::vector<int32_t> json_ids;
+            bool walk_ok = false;
+            bool walk_dead_end = false;
+            int max_steps = explicit_n_predict ? n_predict : 96;
+            for (int step = 0; step < max_steps; ++step) {
+                slm::CompiledGrammar::MaskQuery wmq;
+                g.query_allowed(ws, wmq, false);
+                if (wmq.unconstrained) {
+                    int32_t pick = (step % 2 == 0) ? 9520 : 220;  // "step", " "
+                    if (pick >= tok.vocab_size()) pick = 16;
+                    walk_ids.push_back(pick);
+                    ws = g.step(ws, pick);
+                    continue;
+                }
+                if (wmq.allowed.empty()) { walk_dead_end = true; break; }
+                // Explore randomly for first 6 JSON tokens, then steer strictly toward DFA accepting state
+                // so unbounded schemas ({"type":"string"}, {"type":"array"}, {"type":"object"}) terminate cleanly!
+                int32_t pick = wmq.allowed[walk_rng() % wmq.allowed.size()];
+                if (step >= 6 && std::binary_search(wmq.allowed.begin(), wmq.allowed.end(), g.eos_id())) {
+                    pick = g.eos_id();
+                } else if (step >= 6 && wmq.allowed.size() > 1) {
+                    int32_t best_d = 10000000;
+                    int32_t best_t = pick;
+                    for (int32_t cand : wmq.allowed) {
+                        if (tok.is_eos(cand)) { best_d = -1; best_t = cand; break; }
+                        auto ns_c = g.step(ws, cand);
+                        int32_t d = g.state_dist_to_accept(ns_c.dfa_state);
+                        if (d < best_d) { best_d = d; best_t = cand; }
+                    }
+                    pick = best_t;
+                } else if (wmq.allowed.size() > 1 && pick == g.eos_id()) {
+                    pick = wmq.allowed[0];
+                }
+                if (tok.is_eos(pick)) { walk_ok = true; break; }
+                walk_ids.push_back(pick);
+                if (ws.phase == slm::CranePhase::DirectGrammar || ws.phase == slm::CranePhase::InJson) {
+                    json_ids.push_back(pick);
+                }
+                ws = g.step(ws, pick);
+            }
+            std::string walk_text = tok.decode(walk_ids, true);
+            std::string json_text = tok.decode(json_ids, true);
+            auto re_enc = tok.encode(json_text, false);
+            bool canonical_exact = (re_enc == json_ids);
+            bool dfa_valid = g.dfa_accepts(json_text);
+
+            bool prompt_accepted = has_prompt_text ? g.dfa_accepts(prompt_text) : true;
+            std::cout << std::fixed << std::setprecision(3)
+                      << "{\"status\":\"ok\",\"dfa_states\":" << g.num_dfa_states()
+                      << ",\"compile_ms\":" << compile_ms
+                      << ",\"init_allowed\":" << init_allowed_cnt
+                      << ",\"init_forced_len\":" << init_forced.size()
+                      << ",\"init_forced_text\":\"" << slm::http_detail::json_esc(tok.decode(init_forced, true)) << "\""
+                      << ",\"walk_ok\":" << (walk_ok ? "true" : "false")
+                      << ",\"walk_dead_end\":" << (walk_dead_end ? "true" : "false")
+                      << ",\"walk_canonical_exact\":" << (canonical_exact ? "true" : "false")
+                      << ",\"walk_dfa_valid\":" << (dfa_valid ? "true" : "false")
+                      << ",\"walk_text\":\"" << slm::http_detail::json_esc(walk_text) << "\""
+                      << ",\"walk_json\":\"" << slm::http_detail::json_esc(json_text) << "\""
+                      << ",\"prompt_accepted\":" << (prompt_accepted ? "true" : "false")
+                      << "}\n";
+            return 0;
+        }
+
         // Pure-CPU NVRTC 13.0 sm_89 compilation verification (ZERO GPU allocation!)
         if (compile_only) {
             auto cu_p = resolve_cu_path(cu_path_str);
@@ -350,8 +515,10 @@ int main(int argc, char** argv) {
         double open_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_open0).count();
         const auto& hdr = slm_file.header();
 
-        // Optional BPE tokenizer load for --prompt, --chat, or --serve
-        const bool need_tokenizer = has_prompt_text || chat_repl || serve_mode || !tokenizer_path.empty();
+        // Optional BPE tokenizer load for --prompt, --chat, --serve, --json-schema, --regex, --batch-prompts
+        const bool has_grammar_cli = !json_schema_arg.empty() || !regex_arg.empty();
+        const bool need_tokenizer = has_prompt_text || chat_repl || serve_mode || has_grammar_cli
+                                 || !batch_prompts_path.empty() || !tokenizer_path.empty();
         slm::BpeTokenizer tokenizer;
         if (need_tokenizer) {
             std::filesystem::path tp = tokenizer_path.empty()
@@ -365,6 +532,17 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
             SetConsoleOutputCP(CP_UTF8);
 #endif
+        }
+
+        // Compile CLI grammar BEFORE loading weights so invalid schemas fail fast!
+        slm::CompiledGrammar cli_grammar;
+        if (has_grammar_cli) {
+            slm::GrammarConfig gcfg;
+            gcfg.json_schema = json_schema_arg;
+            gcfg.regex_pattern = regex_arg;
+            gcfg.crane = crane_mode;
+            gcfg.max_think_tokens = max_think_tokens;
+            cli_grammar = slm::CompiledGrammar::compile(tokenizer, gcfg);
         }
 
         if ((has_prompt_text || chat_repl) && !explicit_n_predict) {
@@ -383,6 +561,8 @@ int main(int argc, char** argv) {
             if (!explicit_max_ctx) opts.max_context = 64;
         } else if (chat_repl || serve_mode) {
             if (!explicit_max_ctx) opts.max_context = 4096;
+        } else if (!batch_prompts_path.empty()) {
+            if (!explicit_max_ctx) opts.max_context = 2048;
         } else if (has_prompt_text) {
             std::string formatted = prompt_text;
             if (chat_template) {
@@ -414,7 +594,206 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Unsupported --backend: " + backend + " (expected cpu or cuda)");
         }
 
+        // Optional Branch-1C SpeculativePairEngine separate draft .slm
+        slm::SlmFile draft_slm_file;
+        std::unique_ptr<slm::InferenceEngine> draft_engine;
+        if (!draft_model_path.empty()) {
+            draft_slm_file.open(std::filesystem::path(draft_model_path), verify_sha256);
+            slm::RunOptions draft_opts = opts;
+            draft_opts.draft_stages = 0;  // draft engine runs unsplit full-stage lightweight model!
+            draft_opts.draft_layers = 0;
+            draft_opts.debug_perturb_gamma = 0.0f;
+            if (opts.draft_head_mode != "auto") {
+                draft_opts.head_mode = opts.draft_head_mode;
+            }
+            if (draft_slm_file.header().head_dim != 128 && draft_opts.kv_mode == "kvhist20") {
+                draft_opts.kv_mode = "fp16";
+            }
+            if (backend == "cpu") {
+                draft_engine = std::make_unique<slm::CpuAvx512Engine>(draft_slm_file, draft_opts);
+            } else {
+                auto cu_p = resolve_cu_path(cu_path_str);
+                draft_engine = std::make_unique<slm::CudaSm89Engine>(draft_slm_file, draft_opts, cu_p);
+            }
+            slm::validate_speculative_pair_contract(*engine, *draft_engine,
+                tokenizer.is_loaded() ? &tokenizer : nullptr,
+                tokenizer.is_loaded() ? &tokenizer : nullptr);
+        }
+
         auto st = engine->stats();
+        if (draft_engine) {
+            auto dst = draft_engine->stats();
+            st.active_mem_gib += dst.active_mem_gib;
+            st.peak_vram_gib += dst.peak_vram_gib;
+            st.kv_mem_mib += dst.kv_mem_mib;
+        }
+
+        // Mode A2: GEMV vs Batched Verify GEMM Logit Parity Check
+        if (verify_gemm_parity) {
+            if (prompt_ids.size() < 2) {
+                throw std::runtime_error("--verify-gemm-parity requires >= 2 --prompt-ids");
+            }
+            // Sequential single-step decode (GEMV) reference
+            engine->reset_kv();
+            std::vector<std::vector<float>> ref_logits(prompt_ids.size());
+            for (size_t i = 0; i < prompt_ids.size(); ++i) {
+                engine->decode_step(prompt_ids[i], ref_logits[i]);
+            }
+            // Batched verify_batch_logits (GEMM)
+            engine->reset_kv();
+            std::vector<uint8_t> need_all(prompt_ids.size(), 1);
+            std::vector<const std::vector<int32_t>*> no_masks(prompt_ids.size(), nullptr);
+            std::vector<std::vector<float>> batch_logits;
+            std::vector<std::vector<int32_t>> batch_cands;
+            engine->verify_batch_logits(prompt_ids, need_all, no_masks, batch_logits, batch_cands, true);
+
+            double max_abs_diff = 0.0;
+            int argmax_mismatches = 0;
+            std::vector<double> per_tok_diff(prompt_ids.size(), 0.0);
+            for (size_t i = 0; i < prompt_ids.size(); ++i) {
+                int32_t r_id = 0, b_id = 0;
+                float r_max = -1e30f, b_max = -1e30f;
+                for (size_t v = 0; v < ref_logits[i].size(); ++v) {
+                    double d = std::fabs(static_cast<double>(ref_logits[i][v]) - static_cast<double>(batch_logits[i][v]));
+                    if (d > per_tok_diff[i]) per_tok_diff[i] = d;
+                    if (d > max_abs_diff) max_abs_diff = d;
+                    if (ref_logits[i][v] > r_max) { r_max = ref_logits[i][v]; r_id = static_cast<int32_t>(v); }
+                    if (batch_logits[i][v] > b_max) { b_max = batch_logits[i][v]; b_id = static_cast<int32_t>(v); }
+                }
+                if (r_id != b_id) ++argmax_mismatches;
+            }
+            std::cout << std::scientific << std::setprecision(6)
+                      << "{\"status\":\"ok\",\"n_tokens\":" << prompt_ids.size()
+                      << ",\"max_abs_logit_diff\":" << max_abs_diff
+                      << ",\"argmax_mismatches\":" << argmax_mismatches
+                      << ",\"per_tok_diff\":[";
+            for (size_t i = 0; i < per_tok_diff.size(); ++i) {
+                if (i > 0) std::cout << ",";
+                std::cout << per_tok_diff[i];
+            }
+            std::cout << "],\"peak_vram_gib\":" << std::fixed << std::setprecision(4) << st.peak_vram_gib
+                      << "}\n";
+            return 0;
+        }
+
+        // Mode A3: Batch JSONL Prompt Runner (reuses loaded model across N prompts with clean reset_kv()!)
+        if (!batch_prompts_path.empty()) {
+            std::ifstream ifs(batch_prompts_path);
+            if (!ifs) throw std::runtime_error("Failed to open --batch-prompts: " + batch_prompts_path);
+            std::ostringstream out_lines;
+            std::string line;
+            int row_idx = 0;
+            while (std::getline(ifs, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+                auto jrow = slm::grammar_detail::parse_json_strict(line);
+                if (jrow.kind != slm::JsonValue::Kind::Object) continue;
+
+                std::vector<int32_t> pids;
+                if (const auto* iv = jrow.find("prompt_ids"); iv && iv->kind == slm::JsonValue::Kind::Array) {
+                    for (const auto& x : iv->arr_val) pids.push_back(static_cast<int32_t>(x.int_val));
+                } else if (const auto* pv = jrow.find("prompt"); pv && pv->kind == slm::JsonValue::Kind::String) {
+                    std::string ptxt = pv->str_val;
+                    if (const auto* ct = jrow.find("chat_template"); ct && ct->kind == slm::JsonValue::Kind::Bool && ct->bool_val) {
+                        std::string sys = "You are a helpful assistant.";
+                        if (const auto* sv = jrow.find("system"); sv && sv->kind == slm::JsonValue::Kind::String) sys = sv->str_val;
+                        ptxt = tokenizer.format_chatml({{"system", sys}, {"user", ptxt}}, true);
+                    }
+                    pids = tokenizer.encode(ptxt, true);
+                }
+                if (pids.empty()) pids.push_back(151644 % static_cast<int>(hdr.vocab_size));
+
+                int row_npred = n_predict;
+                if (const auto* np = jrow.find("n_predict"); np && np->kind == slm::JsonValue::Kind::Number) {
+                    row_npred = static_cast<int>(np->num_val);
+                }
+                slm::SamplingParams row_samp = sampling;
+                if (const auto* tv = jrow.find("temp"); tv && tv->kind == slm::JsonValue::Kind::Number) row_samp.temperature = static_cast<float>(tv->num_val);
+                if (const auto* tk = jrow.find("top_k"); tk && tk->kind == slm::JsonValue::Kind::Number) row_samp.top_k = static_cast<int>(tk->num_val);
+                if (const auto* tp = jrow.find("top_p"); tp && tp->kind == slm::JsonValue::Kind::Number) row_samp.top_p = static_cast<float>(tp->num_val);
+                if (const auto* rp = jrow.find("repeat_penalty"); rp && rp->kind == slm::JsonValue::Kind::Number) row_samp.repeat_penalty = static_cast<float>(rp->num_val);
+                if (const auto* sd = jrow.find("seed"); sd && sd->kind == slm::JsonValue::Kind::Number) row_samp.seed = static_cast<uint64_t>(sd->int_val);
+
+                slm::SpecDecodeConfig row_scfg = spec_cfg;
+                row_scfg.ignore_eos = ignore_eos;
+                if (const auto* ie = jrow.find("ignore_eos"); ie && ie->kind == slm::JsonValue::Kind::Bool) row_scfg.ignore_eos = ie->bool_val;
+                if (const auto* dk = jrow.find("draft_k"); dk && dk->kind == slm::JsonValue::Kind::Number) row_scfg.draft_k = static_cast<int>(dk->num_val);
+                if (const auto* jf = jrow.find("enable_jump_forward"); jf && jf->kind == slm::JsonValue::Kind::Bool) row_scfg.enable_jump_forward = jf->bool_val;
+                if (const auto* slh = jrow.find("enable_sparse_lm_head"); slh && slh->kind == slm::JsonValue::Kind::Bool) row_scfg.enable_sparse_lm_head = slh->bool_val;
+                if (const auto* fip = jrow.find("force_immediate_prefill"); fip && fip->kind == slm::JsonValue::Kind::Bool) row_scfg.force_immediate_prefill = fip->bool_val;
+                if (const auto* drm = jrow.find("debug_ratio_mismatch"); drm && drm->kind == slm::JsonValue::Kind::Bool) row_scfg.debug_ratio_mismatch = drm->bool_val;
+
+                slm::CompiledGrammar row_g;
+                const slm::CompiledGrammar* gptr = has_grammar_cli ? &cli_grammar : nullptr;
+                slm::GrammarConfig rgcfg;
+                bool has_rg = false;
+                if (const auto* js = jrow.find("json_schema")) {
+                    if (js->kind == slm::JsonValue::Kind::String && !js->str_val.empty()) {
+                        rgcfg.json_schema = js->str_val;
+                        has_rg = true;
+                    } else if (js->kind == slm::JsonValue::Kind::Object) {
+                        rgcfg.json_schema = slm::grammar_detail::serialize_json_compact(*js);
+                        has_rg = true;
+                    }
+                }
+                if (const auto* rx = jrow.find("regex"); rx && rx->kind == slm::JsonValue::Kind::String && !rx->str_val.empty()) {
+                    rgcfg.regex_pattern = rx->str_val;
+                    has_rg = true;
+                }
+                if (const auto* cr = jrow.find("crane"); cr && cr->kind == slm::JsonValue::Kind::Bool) rgcfg.crane = cr->bool_val;
+                if (const auto* mt = jrow.find("max_think_tokens"); mt && mt->kind == slm::JsonValue::Kind::Number) rgcfg.max_think_tokens = static_cast<int32_t>(mt->num_val);
+                if (has_rg) {
+                    row_g = slm::CompiledGrammar::compile(tokenizer, rgcfg);
+                    gptr = &row_g;
+                }
+
+                slm::SpecGrammarDecoder dec(
+                    *engine, draft_engine.get(),
+                    tokenizer.is_loaded() ? &tokenizer : nullptr,
+                    gptr, row_samp, row_scfg);
+                auto res = dec.generate(pids, row_npred);
+                std::string gtxt = tokenizer.is_loaded() ? tokenizer.decode(res.generated_ids, true) : std::string();
+
+                std::ostringstream rj;
+                rj << std::fixed << std::setprecision(4)
+                   << "{\"row\":" << row_idx
+                   << ",\"prompt_tokens\":" << pids.size()
+                   << ",\"n_predict\":" << res.generated_ids.size()
+                   << ",\"prefill_ms\":" << res.stats.prefill_ms
+                   << ",\"decode_ms\":" << res.stats.decode_ms
+                   << ",\"draft_body_ms\":" << res.stats.draft_body_ms
+                   << ",\"verify_batch_ms\":" << res.stats.verify_batch_ms
+                   << ",\"grammar_ms\":" << res.stats.grammar_ms
+                   << ",\"draft_proposed\":" << res.stats.draft_tokens_proposed
+                   << ",\"draft_accepted\":" << res.stats.draft_tokens_accepted
+                   << ",\"forced_jumped\":" << res.stats.forced_tokens_jumped
+                   << ",\"target_passes\":" << res.stats.target_forward_passes
+                   << ",\"draft_passes\":" << res.stats.draft_forward_passes
+                   << ",\"sparse_lm_head_calls\":" << res.stats.sparse_lm_head_calls
+                   << ",\"full_lm_head_calls\":" << res.stats.full_lm_head_calls
+                   << ",\"mips_fallback_calls\":" << res.stats.mips_fallback_calls
+                   << ",\"immediate_prefill_events\":" << res.stats.immediate_prefill_events
+                   << ",\"fused_fd_events\":" << res.stats.fused_fd_events
+                   << ",\"crane_think_tokens\":" << res.stats.crane_think_tokens
+                   << ",\"crane_forced_cutoff\":" << (res.stats.crane_forced_cutoff ? "true" : "false")
+                   << ",\"hit_eos\":" << (res.stats.hit_eos ? "true" : "false")
+                   << ",\"peak_vram_gib\":" << st.peak_vram_gib
+                   << ",\"active_mem_gib\":" << st.active_mem_gib
+                   << ",\"generated_text\":\"" << slm::http_detail::json_esc(gtxt) << "\""
+                   << ",\"generated_ids\":[";
+                for (size_t k = 0; k < res.generated_ids.size(); ++k) {
+                    if (k > 0) rj << ",";
+                    rj << res.generated_ids[k];
+                }
+                rj << "]}\n";
+                out_lines << rj.str();
+                ++row_idx;
+            }
+            std::string all_out = out_lines.str();
+            if (!json_out_path.empty()) write_text_atomic(std::filesystem::path(json_out_path), all_out);
+            std::cout << all_out;
+            return 0;
+        }
 
         // Mode A: Layer-0 Single-Projection Exact Parity Debug
         if (!layer0_proj.empty()) {
@@ -565,6 +944,9 @@ int main(int argc, char** argv) {
             scfg.backend_name = st.backend_name;
             scfg.kv_mode = opts.kv_mode;
             scfg.head_mode = opts.head_mode;
+            scfg.draft_engine = draft_engine.get();
+            scfg.default_draft_k = spec_cfg.draft_k;
+            scfg.enable_jump_forward = spec_cfg.enable_jump_forward;
             slm::run_openai_http_server(*engine, tokenizer, scfg);
             return 0;
         }
@@ -654,7 +1036,107 @@ int main(int argc, char** argv) {
             return 0;
         }
 
-        // Mode C: Standard CLI Inference (+ optional --prompt text streaming OR --prompt-ids JSON parity)
+        // Mode C: Standard CLI Inference (+ v2 SpecGrammarDecoder when grammar or speculation is active!)
+        const bool use_v2_cli = has_grammar_cli || spec_cfg.draft_k > 0 || draft_engine != nullptr
+                             || spec_cfg.debug_rollback_offset != 0 || spec_cfg.debug_ratio_mismatch;
+        if (use_v2_cli && dump_logits_path.empty()) {
+            spec_cfg.ignore_eos = ignore_eos || !has_prompt_text;
+            slm::SpecGrammarDecoder dec(
+                *engine, draft_engine.get(),
+                tokenizer.is_loaded() ? &tokenizer : nullptr,
+                has_grammar_cli ? &cli_grammar : nullptr,
+                sampling, spec_cfg);
+            std::string generated_text;
+            std::unique_ptr<slm::BpeTokenizer::StreamDecoder> sdec;
+            if (has_prompt_text && tokenizer.is_loaded()) {
+                sdec = std::make_unique<slm::BpeTokenizer::StreamDecoder>(tokenizer, true);
+            }
+            auto res = dec.generate(prompt_ids, n_predict, [&](int32_t tid) {
+                if (sdec) {
+                    std::string ch = sdec->push(tid);
+                    if (!ch.empty()) {
+                        generated_text += ch;
+                        std::cout << ch << std::flush;
+                    }
+                }
+            });
+            if (sdec) {
+                std::string tail = sdec->flush();
+                if (!tail.empty()) {
+                    generated_text += tail;
+                    std::cout << tail << std::flush;
+                }
+                std::cout << "\n" << std::flush;
+            } else if (tokenizer.is_loaded()) {
+                generated_text = tokenizer.decode(res.generated_ids, true);
+            }
+            double gen_tok_s = (res.generated_ids.size() > 1 && res.stats.decode_ms > 0.0)
+                ? (static_cast<double>(res.generated_ids.size() - 1) / (res.stats.decode_ms * 1e-3))
+                : 0.0;
+            std::ostringstream js;
+            js << std::fixed << std::setprecision(4);
+            js << "{\n";
+            js << "  \"status\": \"ok\",\n";
+            js << "  \"model_path\": \"" << json_escape(model_path) << "\",\n";
+            js << "  \"sha256_verified\": " << (slm_file.sha256_verified() ? "true" : "false") << ",\n";
+            js << "  \"backend\": \"" << json_escape(st.backend_name) << "\",\n";
+            js << "  \"kernel_info\": \"" << json_escape(st.kernel_info) << "\",\n";
+            js << "  \"kv_mode\": \"" << opts.kv_mode << "\",\n";
+            js << "  \"head_mode\": \"" << opts.head_mode << "\",\n";
+            js << "  \"lut_mode\": \"" << opts.lut_mode << "\",\n";
+            js << "  \"draft_stages\": " << engine->draft_stages() << ",\n";
+            js << "  \"draft_layers\": " << engine->draft_layers() << ",\n";
+            js << "  \"draft_k\": " << spec_cfg.draft_k << ",\n";
+            js << "  \"load_ms\": " << st.load_ms << ",\n";
+            js << "  \"active_mem_gib\": " << st.active_mem_gib << ",\n";
+            js << "  \"peak_vram_gib\": " << st.peak_vram_gib << ",\n";
+            js << "  \"prompt_tokens\": " << prompt_ids.size() << ",\n";
+            js << "  \"prefill_ms\": " << res.stats.prefill_ms << ",\n";
+            js << "  \"n_predict\": " << res.generated_ids.size() << ",\n";
+            js << "  \"gen_ms\": " << res.stats.decode_ms << ",\n";
+            js << "  \"gen_tok_s\": " << gen_tok_s << ",\n";
+            js << "  \"draft_body_ms\": " << res.stats.draft_body_ms << ",\n";
+            js << "  \"verify_batch_ms\": " << res.stats.verify_batch_ms << ",\n";
+            js << "  \"grammar_ms\": " << res.stats.grammar_ms << ",\n";
+            js << "  \"draft_proposed\": " << res.stats.draft_tokens_proposed << ",\n";
+            js << "  \"draft_accepted\": " << res.stats.draft_tokens_accepted << ",\n";
+            js << "  \"mean_accept_len\": " << res.stats.mean_accept_len() << ",\n";
+            js << "  \"acceptance_rate\": " << res.stats.acceptance_rate() << ",\n";
+            js << "  \"forced_jumped\": " << res.stats.forced_tokens_jumped << ",\n";
+            js << "  \"target_passes\": " << res.stats.target_forward_passes << ",\n";
+            js << "  \"draft_passes\": " << res.stats.draft_forward_passes << ",\n";
+            js << "  \"sparse_lm_head_calls\": " << res.stats.sparse_lm_head_calls << ",\n";
+            js << "  \"full_lm_head_calls\": " << res.stats.full_lm_head_calls << ",\n";
+            js << "  \"mips_fallback_calls\": " << res.stats.mips_fallback_calls << ",\n";
+            js << "  \"immediate_prefill_events\": " << res.stats.immediate_prefill_events << ",\n";
+            js << "  \"fused_fd_events\": " << res.stats.fused_fd_events << ",\n";
+            js << "  \"crane_think_tokens\": " << res.stats.crane_think_tokens << ",\n";
+            js << "  \"crane_forced_cutoff\": " << (res.stats.crane_forced_cutoff ? "true" : "false") << ",\n";
+            js << "  \"hit_eos\": " << (res.stats.hit_eos ? "true" : "false") << ",\n";
+            if (!generated_text.empty() || has_prompt_text) {
+                js << "  \"generated_text\": \"" << slm::http_detail::json_esc(generated_text) << "\",\n";
+            }
+            js << "  \"generated_ids\": [";
+            for (size_t i = 0; i < res.generated_ids.size(); ++i) {
+                if (i > 0) js << ",";
+                js << res.generated_ids[i];
+            }
+            js << "]\n}\n";
+            std::string out_json = js.str();
+            if (!json_out_path.empty()) write_text_atomic(std::filesystem::path(json_out_path), out_json);
+            if (has_prompt_text) {
+                std::cerr << std::fixed << std::setprecision(2)
+                          << "[spherelut-v2] prefill=" << prompt_ids.size() << " tok (" << res.stats.prefill_ms
+                          << " ms) | gen=" << res.generated_ids.size() << " tok (" << gen_tok_s
+                          << " tok/s, jumped=" << res.stats.forced_tokens_jumped
+                          << ", acc=" << res.stats.draft_tokens_accepted << "/" << res.stats.draft_tokens_proposed << ")\n";
+            } else {
+                std::cout << out_json;
+            }
+            return 0;
+        }
+
+        // Standard v1.1 CLI Inference (+ optional --dump-logits)
         engine->reset_kv();
         std::vector<int32_t> generated;
         generated.reserve(n_predict);

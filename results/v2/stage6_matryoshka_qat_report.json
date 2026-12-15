@@ -1,0 +1,274 @@
+{
+  "schema_version": "spherelut_v2_stage6_matryoshka_qat_v1",
+  "timestamp_utc": "2026-12-15T03:47:00.850162+00:00",
+  "semantic_lineage_sha256": "e4b848960714c2f4ad9b6f46ad18de4782b65dbde327f0763abb8189030928d4",
+  "holdout_manifest_sha256_before": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "base_ckpt": "C:\\Antigravity\\Research\\lattice_llm_frontier\\results\\stage5\\checkpoints\\Qwen__Qwen2.5-7B\\s5_k4_5st_2.56b_qat",
+  "base_manifest_sha256": "ab0a509bba459654493b83ff175a56bf2d1fb94007bd2e691c5fff42e23b6515",
+  "d_stages": 3,
+  "l_draft": 21,
+  "kappa_mode": "ones",
+  "active_layers": [
+    0,
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+    9,
+    10,
+    11,
+    13,
+    14,
+    16,
+    17,
+    18,
+    20,
+    21,
+    22,
+    24,
+    25,
+    27
+  ],
+  "skipped_layers": [
+    4,
+    8,
+    12,
+    15,
+    19,
+    23,
+    26
+  ],
+  "lambda_draft": 0.12,
+  "quiescence_preflight": {
+    "sm_util_raw_pct": 1.0,
+    "sm_util_effective_pct": 0.07,
+    "clocks_sm_mhz": 210.0,
+    "clocks_max_sm_mhz": 3135.0,
+    "power_w": 32.99,
+    "used_mib": 769.0,
+    "free_mib": 15293.0,
+    "total_mib": 16376.0,
+    "temp_c": 42.8,
+    "ollama_size_vram": 0
+  },
+  "wt2_before": {
+    "ppl": 8.035369690514186,
+    "ppl_second_half": 7.232455801886489,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "val_start": {
+    "val_full_kl": 0.12741,
+    "val_full_ce": 2.6121,
+    "val_draft_kl": 5.08651,
+    "val_top1_agree": 0.1453
+  },
+  "stages": {
+    "stage_a": {
+      "wall_s": 576.62,
+      "val": {
+        "val_full_kl": 0.12803,
+        "val_full_ce": 2.61181,
+        "val_draft_kl": 4.13685,
+        "val_top1_agree": 0.18933
+      },
+      "log": [
+        {
+          "step": 1,
+          "full_kl": 0.1313,
+          "draft_kl": 5.1732,
+          "top1_agree": 0.1292,
+          "peak_vram_gib": 5.559
+        },
+        {
+          "step": 12,
+          "full_kl": 0.0832,
+          "draft_kl": 4.4578,
+          "top1_agree": 0.184,
+          "peak_vram_gib": 5.559
+        },
+        {
+          "step": 16,
+          "full_kl": 0.1285,
+          "draft_kl": 4.5203,
+          "top1_agree": 0.1729,
+          "peak_vram_gib": 5.559
+        },
+        {
+          "step": 24,
+          "full_kl": 0.1539,
+          "draft_kl": 4.5517,
+          "top1_agree": 0.1795,
+          "peak_vram_gib": 5.559
+        },
+        {
+          "step": 30,
+          "full_kl": 0.1465,
+          "draft_kl": 4.1879,
+          "top1_agree": 0.2023,
+          "peak_vram_gib": 5.559
+        }
+      ]
+    },
+    "stage_b": {
+      "wall_s": 599.47,
+      "accepted_layers": 2,
+      "total_layers_tried": 8,
+      "flip_pct_accepted": 0.0,
+      "val_end": {
+        "val_full_kl": 0.12781,
+        "val_full_ce": 2.61134,
+        "val_draft_kl": 4.13525,
+        "val_top1_agree": 0.18982
+      },
+      "layers": [
+        {
+          "order": 1,
+          "layer_idx": 3,
+          "accepted": true,
+          "flip_pct": 0.001,
+          "val_full_kl": 0.12773,
+          "val_draft_kl": 4.13613,
+          "val_top1_agree": 0.18933,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 2,
+          "layer_idx": 5,
+          "accepted": true,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12781,
+          "val_draft_kl": 4.13525,
+          "val_top1_agree": 0.18982,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 3,
+          "layer_idx": 7,
+          "accepted": false,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12785,
+          "val_draft_kl": 4.13658,
+          "val_top1_agree": 0.18946,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 4,
+          "layer_idx": 9,
+          "accepted": false,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12775,
+          "val_draft_kl": 4.13593,
+          "val_top1_agree": 0.1897,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 5,
+          "layer_idx": 11,
+          "accepted": false,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12781,
+          "val_draft_kl": 4.13601,
+          "val_top1_agree": 0.18872,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 6,
+          "layer_idx": 13,
+          "accepted": false,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12784,
+          "val_draft_kl": 4.13641,
+          "val_top1_agree": 0.18933,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 7,
+          "layer_idx": 14,
+          "accepted": false,
+          "flip_pct": 0.001,
+          "val_full_kl": 0.12784,
+          "val_draft_kl": 4.13595,
+          "val_top1_agree": 0.18982,
+          "peak_vram_gib": 9.988
+        },
+        {
+          "order": 8,
+          "layer_idx": 16,
+          "accepted": false,
+          "flip_pct": 0.0,
+          "val_full_kl": 0.12782,
+          "val_draft_kl": 4.13595,
+          "val_top1_agree": 0.18885,
+          "peak_vram_gib": 9.988
+        }
+      ]
+    },
+    "stage_c": {
+      "wall_s": 104.03,
+      "val": {
+        "val_full_kl": 0.12803,
+        "val_full_ce": 2.61144,
+        "val_draft_kl": 4.05232,
+        "val_top1_agree": 0.19557
+      }
+    }
+  },
+  "status": "completed",
+  "selected_stage": "stage_c",
+  "rolled_back_for_wt2_guard": false,
+  "codebook_max_drift": 0.0,
+  "wt2_after": {
+    "ppl": 8.035374224667828,
+    "ppl_second_half": 7.232115159961022,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "wt2_half_delta": -0.0003,
+  "val_final": {
+    "val_full_kl": 0.12803,
+    "val_full_ce": 2.61144,
+    "val_draft_kl": 4.05232,
+    "val_top1_agree": 0.19557
+  },
+  "tokens_trained": 339968,
+  "peak_vram_gib": 9.9877,
+  "out_ckpt": "C:\\Antigravity\\SphereLUT\\results\\v2\\ckpt_matryoshka_qat_d3_l21",
+  "out_slm": "C:\\Antigravity\\SphereLUT\\results\\v2\\qwen25_7b_k4_5st_2.56b_matryoshka_qat.slm",
+  "slm_export": {
+    "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2\\qwen25_7b_k4_5st_2.56b_matryoshka_qat.slm",
+    "file_bytes": 4345471552,
+    "file_gib": 4.047,
+    "num_tensors": 548,
+    "sha256": "76dbe99e22fad47f0d81a64b92a7ad2be3be914b229c8dd315ac227dbd5c588c",
+    "is_exact_k4_fwht": true,
+    "with_kvhist": true,
+    "with_mips": true,
+    "mips_meta": {
+      "enabled": true,
+      "variant": "OptLR32_K4_1.0b",
+      "rank": 32,
+      "k_stages": 2,
+      "gammas": [
+        1.0,
+        0.75
+      ],
+      "top_k": 512,
+      "rot_mode": "block128_fwht",
+      "index_mib": 70.436,
+      "build_wall_s": 2.04,
+      "parity_probe_recall": {
+        "probe_tokens": 64,
+        "top_k": 512,
+        "top1_in_topk_recall": 1.0
+      }
+    },
+    "wall_s": 9.97
+  },
+  "holdout_manifest_sha256_after": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "total_wall_s": 1507.52
+}
