@@ -1,0 +1,30 @@
+# SphereLUT (v2.0.0) — Machine Discovery Card (llms.txt)
+# Author: Jordan D. Endres (ORCID: https://orcid.org/0009-0007-1081-324X) | Hub: https://github.com/inSeas0n
+# Repo: https://github.com/inSeas0n/SphereLUT | Showcase: https://jordanendres.com/spherelut
+# Version DOI: https://doi.org/10.5281/zenodo.25228920 | Concept DOI: https://doi.org/10.5281/zenodo.25168960
+# Pillar: Pillar II (Bare-Metal SIMD/CUDA, LLM Runtime & Neural Packing) | Licenses: MIT OR Apache-2.0, CC0-1.0, CC-BY-4.0
+# Epistemic Tiers: LEAN_KERNEL, Z3_SMT, EMPIRICAL_BENCH
+# Affiliation Disclaimer: Independent research by Jordan D. Endres; not affiliated with or endorsed by Google LLC or Google DeepMind.
+
+## Summary
+- Pitch: Zero-multiply K(4) lattice-native LLM runtime with speculative JSON-Schema & CRANE decoding
+- Verified Headline: 304.9 tok/s 7B · 260.8 JSON (3.64x) · 20 Lean
+- External Status: Zero-Dep C++20 sm_89 + Speculative Pair + Byte-DFA/CRANE · 260.8 JSON (3.12–3.64×) · 20 Lean + 4 Neg
+
+## Commands
+- Primary Verify: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && pytest tests/ -q`
+- Lean Kernel Check (leanprover/lean4:v4.36.0): `cd lean && lean -D warningAsError=true -D warn.sorry=true DualBentK4Proof.lean`
+
+## Key Paths
+- `runtime/`
+- `lean/`
+- `hf/SHA256SUMS.txt`
+- `paper/main.tex`
+- `SHA256SUMS.txt`
+- Preprint PDF (9 pp): https://jordanendres.com/papers/spherelut.pdf
+- HuggingFace Checkpoints: https://huggingface.co/jdendres93/SphereLUT-Qwen2.5
+
+## Constellation Links
+- Fleet Router: https://raw.githubusercontent.com/inSeas0n/inSeas0n/main/llms.txt
+- Fleet Graph JSON: https://raw.githubusercontent.com/inSeas0n/inSeas0n/main/catalog.json
+- Related Repos: https://github.com/inSeas0n/lattice-simd, https://github.com/inSeas0n/Cone-RaBitQ, https://github.com/inSeas0n/relu-cone-packing
