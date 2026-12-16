@@ -932,6 +932,11 @@ inline NfaFrag compile_json_schema_nfa(NfaBuilder& nfa, const JsonValue& schema,
     if (t == "object") {
         const auto* props = schema.find("properties");
         if (!props || props->kind != JsonValue::Kind::Object || props->obj_val.empty()) {
+            const auto* ap = schema.find("additionalProperties");
+            if (ap && ap->kind == JsonValue::Kind::Bool && !ap->bool_val) {
+                // Strict empty JSON object (e.g. zero-argument tool parameters) -> "{}"
+                return nfa.literal("{}");
+            }
             // Generic JSON object (e.g. response_format={"type":"json_object"}):
             // "{" (key ":" primitive ("," key ":" primitive)*)? "}"
             NfaFrag key = nfa.concat(nfa.single_byte('"'),
@@ -1244,23 +1249,42 @@ inline ByteDfa determinize_nfa(const NfaBuilder& nfa, NfaFrag frag, int32_t max_
 }  // namespace grammar_detail
 
 // ============================================================================
-// Runtime Grammar State & Canonical BPE + CRANE Engine
+// Runtime Grammar State & Canonical BPE + CRANE + OpenAI Tool-Calling Engine
 // ============================================================================
+enum class ToolMode : uint8_t {
+    None = 0,
+    Auto = 1,
+    Required = 2,
+    Named = 3,
+    Forbid = 4,
+};
+
 enum class CranePhase : uint8_t {
     DirectGrammar = 0,
     Thinking = 1,
-    InjectingCloseThink = 2,
+    InjectingTokens = 2,
     InJson = 3,
+    ToolAutoFree = 4,
+    InToolCall = 5,
+    AfterToolCall = 6,
+    ToolForbidFree = 7,
 };
 
 struct GrammarState {
     CranePhase phase = CranePhase::DirectGrammar;
-    int32_t think_tokens = 0;
+    CranePhase post_inject_phase = CranePhase::InJson;
+    std::vector<int32_t> inject_tokens;
     int32_t inject_idx = 0;
-    std::string think_tail;                   // sliding <=32-byte tail to detect </think>
+    bool is_crane_cutoff_inject = false;
+    int32_t think_tokens = 0;
+    int32_t tool_calls_emitted = 0;
+    std::string trigger_tail;                 // sliding <=64-byte tail to detect </think> / <tool_call>
     int32_t dfa_state = 0;
-    std::vector<int32_t> active_tok_window;   // resets to [] cleanly at JSON root!
+    std::vector<int32_t> active_tok_window;   // resets to [] cleanly at JSON / tool_call root!
     bool terminated = false;
+    bool in_tool_call_span = false;
+    std::string current_tool_json;            // exact bytes accumulated inside active InToolCall block
+    std::vector<std::string> completed_tool_jsons;  // FSM-verified completed tool-call JSON payloads
 };
 
 struct GrammarConfig {
@@ -1269,7 +1293,150 @@ struct GrammarConfig {
     bool crane = false;               // enable CRANE <think>...</think> phased reasoning
     int32_t max_think_tokens = 256;   // deterministic Jump-Forward </think>\n cutoff
     int32_t max_dfa_states = kMaxDfaStates;
+
+    // SphereLUT v2.1 OpenAI tools / tool_choice fields
+    ToolMode tool_mode = ToolMode::None;
+    std::string tool_call_schema;     // synthesized tagged-union oneOf schema (name before arguments)
+    int32_t max_tool_calls = 8;
+    bool allow_parallel_tool_calls = true;
 };
+
+namespace grammar_detail {
+
+// Validate OpenAI `tools` + `tool_choice` and synthesize canonical fixed-key-order JSON Schema
+// (`{"name":{"const":"<fn>"},"arguments":<fn_params>}` inside `oneOf`, zero trailing post-`}` whitespace)
+// plus compact tool definitions for Qwen2.5 `<tools>...</tools>` system prompt injection.
+inline void compile_openai_tools_config(
+    const JsonValue& tools_arr,
+    const JsonValue* tool_choice,
+    bool has_response_format,
+    bool parallel_tool_calls,
+    GrammarConfig& out_cfg,
+    std::vector<std::string>& out_tool_defs
+) {
+    if (tools_arr.kind != JsonValue::Kind::Array) {
+        throw GrammarCompileError("tools must be a JSON array");
+    }
+    if (!tools_arr.arr_val.empty() && has_response_format) {
+        throw GrammarCompileError("Simultaneous tools and response_format is not supported");
+    }
+
+    // Parse tool_choice
+    ToolMode mode = ToolMode::Auto;
+    std::string named_fn;
+    if (tool_choice && tool_choice->kind != JsonValue::Kind::Null) {
+        if (tool_choice->kind == JsonValue::Kind::String) {
+            if (tool_choice->str_val == "auto") mode = ToolMode::Auto;
+            else if (tool_choice->str_val == "required") mode = ToolMode::Required;
+            else if (tool_choice->str_val == "none") mode = ToolMode::Forbid;
+            else throw GrammarCompileError("Unsupported tool_choice string: " + tool_choice->str_val);
+        } else if (tool_choice->kind == JsonValue::Kind::Object) {
+            const auto* tc_type = tool_choice->find("type");
+            if (!tc_type || tc_type->kind != JsonValue::Kind::String || tc_type->str_val != "function") {
+                throw GrammarCompileError("tool_choice object requires type=\"function\"");
+            }
+            const auto* fn_obj = tool_choice->find("function");
+            if (!fn_obj || fn_obj->kind != JsonValue::Kind::Object) {
+                throw GrammarCompileError("tool_choice.function must be an object");
+            }
+            const auto* fn_name = fn_obj->find("name");
+            if (!fn_name || fn_name->kind != JsonValue::Kind::String || fn_name->str_val.empty()) {
+                throw GrammarCompileError("tool_choice.function.name must be a non-empty string");
+            }
+            mode = ToolMode::Named;
+            named_fn = fn_name->str_val;
+        } else {
+            throw GrammarCompileError("tool_choice must be a string or object");
+        }
+    }
+
+    if (tools_arr.arr_val.empty()) {
+        if (mode == ToolMode::Required || mode == ToolMode::Named) {
+            throw GrammarCompileError("tools array cannot be empty when tool_choice is required or named");
+        }
+        out_cfg.tool_mode = ToolMode::None;
+        return;
+    }
+
+    std::vector<std::string> seen_names;
+    std::vector<std::string> call_schemas;
+    out_tool_defs.clear();
+    bool found_named = false;
+
+    for (const auto& item : tools_arr.arr_val) {
+        if (item.kind != JsonValue::Kind::Object) {
+            throw GrammarCompileError("Each tool entry must be a JSON object");
+        }
+        const auto* ttype = item.find("type");
+        if (!ttype || ttype->kind != JsonValue::Kind::String || ttype->str_val != "function") {
+            throw GrammarCompileError("Each tool entry must have type=\"function\"");
+        }
+        const auto* fn = item.find("function");
+        if (!fn || fn->kind != JsonValue::Kind::Object) {
+            throw GrammarCompileError("Tool entry requires a function object");
+        }
+        const auto* fname = fn->find("name");
+        if (!fname || fname->kind != JsonValue::Kind::String || fname->str_val.empty()) {
+            throw GrammarCompileError("Tool function.name must be a non-empty string");
+        }
+        if (std::find(seen_names.begin(), seen_names.end(), fname->str_val) != seen_names.end()) {
+            throw GrammarCompileError("Duplicate tool name: " + fname->str_val);
+        }
+        seen_names.push_back(fname->str_val);
+        out_tool_defs.push_back(serialize_json_compact(item));
+
+        std::string params_compact = "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}";
+        if (const auto* params = fn->find("parameters"); params && params->kind != JsonValue::Kind::Null) {
+            if (params->kind != JsonValue::Kind::Object) {
+                throw GrammarCompileError("Tool function.parameters must be a JSON object for " + fname->str_val);
+            }
+            check_unsupported_schema_keywords(*params);
+            params_compact = serialize_json_compact(*params);
+        }
+
+        if (mode == ToolMode::Named) {
+            if (fname->str_val == named_fn) {
+                found_named = true;
+                call_schemas.push_back(
+                    "{\"type\":\"object\",\"properties\":{\"name\":{\"const\":"
+                    + serialize_json_string_literal(fname->str_val)
+                    + "},\"arguments\":" + params_compact
+                    + "},\"required\":[\"name\",\"arguments\"],\"additionalProperties\":false}");
+            }
+        } else if (mode != ToolMode::Forbid) {
+            call_schemas.push_back(
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"const\":"
+                + serialize_json_string_literal(fname->str_val)
+                + "},\"arguments\":" + params_compact
+                + "},\"required\":[\"name\",\"arguments\"],\"additionalProperties\":false}");
+        }
+    }
+
+    if (mode == ToolMode::Named && !found_named) {
+        throw GrammarCompileError("tool_choice.function.name not found in tools: " + named_fn);
+    }
+
+    out_cfg.tool_mode = mode;
+    out_cfg.allow_parallel_tool_calls = parallel_tool_calls;
+    if (mode == ToolMode::Forbid) {
+        out_cfg.tool_call_schema.clear();
+        return;
+    }
+
+    if (call_schemas.size() == 1) {
+        out_cfg.tool_call_schema = call_schemas[0];
+    } else {
+        std::string union_s = "{\"oneOf\":[";
+        for (size_t i = 0; i < call_schemas.size(); ++i) {
+            if (i > 0) union_s += ",";
+            union_s += call_schemas[i];
+        }
+        union_s += "]}";
+        out_cfg.tool_call_schema = std::move(union_s);
+    }
+}
+
+}  // namespace grammar_detail
 
 class CompiledGrammar {
 public:
@@ -1285,22 +1452,43 @@ public:
         g.tok_ = &tok;
         g.cfg_ = cfg;
         g.eos_id_ = tok.primary_eos_id();
+        g.tool_call_open_id_ = tok.tool_call_open_id();
+        g.tool_call_close_id_ = tok.tool_call_close_id();
 
-        grammar_detail::NfaBuilder nfa;
-        grammar_detail::NfaFrag frag;
-        if (!cfg.json_schema.empty()) {
-            JsonValue schema = grammar_detail::parse_json_strict(cfg.json_schema);
-            frag = grammar_detail::compile_json_schema_nfa(nfa, schema, 0);
-        } else if (!cfg.regex_pattern.empty()) {
-            grammar_detail::RegexCompiler rc(nfa, cfg.regex_pattern, /*json_string_safe=*/false);
-            frag = rc.compile();
-        } else {
-            throw GrammarCompileError("GrammarConfig requires either json_schema or regex_pattern");
+        const bool has_tool_dfa = (cfg.tool_mode == ToolMode::Auto
+                                   || cfg.tool_mode == ToolMode::Required
+                                   || cfg.tool_mode == ToolMode::Named);
+        const bool is_tool_forbid = (cfg.tool_mode == ToolMode::Forbid);
+
+        if (has_tool_dfa && (!cfg.json_schema.empty() || !cfg.regex_pattern.empty())) {
+            throw GrammarCompileError("Cannot combine tool_call_schema with json_schema or regex_pattern");
         }
 
-        g.dfa_ = grammar_detail::determinize_nfa(nfa, frag, cfg.max_dfa_states);
-        g.dfa_edge_cache_.resize(g.dfa_.num_states);
-        g.dfa_edge_ready_.assign(g.dfa_.num_states, 0);
+        if (!cfg.json_schema.empty() || !cfg.regex_pattern.empty() || has_tool_dfa) {
+            grammar_detail::NfaBuilder nfa;
+            grammar_detail::NfaFrag frag;
+            if (has_tool_dfa) {
+                if (cfg.tool_call_schema.empty()) {
+                    throw GrammarCompileError("tool_call_schema is required for tool_mode Auto/Required/Named");
+                }
+                JsonValue schema = grammar_detail::parse_json_strict(cfg.tool_call_schema);
+                frag = grammar_detail::compile_json_schema_nfa(nfa, schema, 0);
+            } else if (!cfg.json_schema.empty()) {
+                JsonValue schema = grammar_detail::parse_json_strict(cfg.json_schema);
+                frag = grammar_detail::compile_json_schema_nfa(nfa, schema, 0);
+            } else {
+                grammar_detail::RegexCompiler rc(nfa, cfg.regex_pattern, /*json_string_safe=*/false);
+                frag = rc.compile();
+            }
+
+            // Enforces kMaxDfaStates (default 4096) on the COMBINED synthesized oneOf Byte-DFA!
+            g.dfa_ = grammar_detail::determinize_nfa(nfa, frag, cfg.max_dfa_states);
+            g.dfa_edge_cache_.resize(g.dfa_.num_states);
+            g.dfa_edge_ready_.assign(g.dfa_.num_states, 0);
+            g.has_dfa_ = true;
+        } else if (!is_tool_forbid) {
+            throw GrammarCompileError("GrammarConfig requires json_schema, regex_pattern, or active tool_mode");
+        }
 
         if (cfg.crane) {
             g.forced_close_think_toks_ = tok.encode("</think>\n", false);
@@ -1308,34 +1496,96 @@ public:
                 throw GrammarCompileError("Tokenizer failed to encode CRANE delimiter '</think>\\n'");
             }
         }
+
+        if (cfg.tool_mode != ToolMode::None) {
+            g.forced_newline_toks_ = tok.encode("\n", false);
+            if (g.forced_newline_toks_.empty()) {
+                int32_t nl = tok.byte_token_id('\n');
+                if (nl >= 0) g.forced_newline_toks_.push_back(nl);
+            }
+            if (g.forced_newline_toks_.empty()) {
+                throw GrammarCompileError("Tokenizer failed to encode newline for tool_call delimiter");
+            }
+            g.newline_id_ = (g.forced_newline_toks_.size() == 1)
+                ? g.forced_newline_toks_[0]
+                : tok.byte_token_id('\n');
+
+            if (g.tool_call_open_id_ >= 0) {
+                g.forced_open_tool_call_toks_.push_back(g.tool_call_open_id_);
+                g.forced_open_tool_call_toks_.insert(
+                    g.forced_open_tool_call_toks_.end(),
+                    g.forced_newline_toks_.begin(),
+                    g.forced_newline_toks_.end());
+            } else {
+                g.forced_open_tool_call_toks_ = tok.encode("<tool_call>\n", false);
+            }
+            if (g.forced_open_tool_call_toks_.empty()) {
+                throw GrammarCompileError("Tokenizer failed to encode '<tool_call>\\n'");
+            }
+
+            if (g.tool_call_close_id_ >= 0) {
+                g.forced_close_tool_call_toks_ = g.forced_newline_toks_;
+                g.forced_close_tool_call_toks_.push_back(g.tool_call_close_id_);
+            } else {
+                g.forced_close_tool_call_toks_ = tok.encode("\n</tool_call>", false);
+            }
+            if (g.forced_close_tool_call_toks_.empty()) {
+                throw GrammarCompileError("Tokenizer failed to encode '\\n</tool_call>'");
+            }
+
+            // Precompute static literal `<tool_call>` token filters once across full vocab (special + regular)
+            static constexpr std::string_view kOpenTag = "<tool_call>";
+            const int32_t V = tok.vocab_size();
+            for (int32_t tid = 0; tid < V; ++tid) {
+                if (tid == g.tool_call_open_id_) {
+                    g.forbid_literal_tool_toks_.push_back(tid);
+                    continue;
+                }
+                const std::string& b = tok.raw_token_bytes(tid);
+                size_t p = b.find(kOpenTag);
+                if (p != std::string::npos) {
+                    g.forbid_literal_tool_toks_.push_back(tid);
+                    std::string_view after(b.data() + p + kOpenTag.size(), b.size() - (p + kOpenTag.size()));
+                    if (!after.empty() && after != "\n") {
+                        g.auto_overshoot_literal_toks_.push_back(tid);
+                    }
+                }
+            }
+            std::sort(g.forbid_literal_tool_toks_.begin(), g.forbid_literal_tool_toks_.end());
+            std::sort(g.auto_overshoot_literal_toks_.begin(), g.auto_overshoot_literal_toks_.end());
+        }
+
         g.compiled_ = true;
         return g;
     }
 
     bool is_compiled() const { return compiled_; }
-    int32_t num_dfa_states() const { return dfa_.num_states; }
+    int32_t num_dfa_states() const { return has_dfa_ ? dfa_.num_states : 0; }
     bool is_crane() const { return cfg_.crane; }
+    bool is_tool_mode() const { return cfg_.tool_mode != ToolMode::None; }
+    ToolMode tool_mode() const { return cfg_.tool_mode; }
     int32_t max_think_tokens() const { return cfg_.max_think_tokens; }
+    int32_t max_tool_calls() const { return cfg_.max_tool_calls; }
     int32_t eos_id() const { return eos_id_; }
     const BpeTokenizer& tokenizer() const { return *tok_; }
 
-    bool dfa_accepts(std::string_view text) const { return dfa_.accepts(text); }
+    bool dfa_accepts(std::string_view text) const { return has_dfa_ && dfa_.accepts(text); }
     int32_t state_dist_to_accept(int32_t q) const {
-        return (q >= 0 && q < dfa_.num_states) ? dfa_.dist_to_accept[q] : 1000000;
+        return (has_dfa_ && q >= 0 && q < dfa_.num_states) ? dfa_.dist_to_accept[q] : 1000000;
     }
 
     GrammarState initial_state() const {
         GrammarState s;
         if (cfg_.crane) {
             if (cfg_.max_think_tokens <= 0) {
-                s.phase = CranePhase::InjectingCloseThink;
+                enter_crane_cutoff(s);
             } else {
                 s.phase = CranePhase::Thinking;
             }
         } else {
-            s.phase = CranePhase::DirectGrammar;
+            enter_post_think_phase(s, /*from_direct_start=*/true);
         }
-        s.dfa_state = dfa_.start_state;
+        s.dfa_state = has_dfa_ ? dfa_.start_state : 0;
         s.active_tok_window.clear();
         return s;
     }
@@ -1435,10 +1685,11 @@ public:
     }
 
     struct MaskQuery {
-        bool unconstrained = false;       // true in CRANE Thinking phase (unmasked, except forbid_eos)
-        bool forbid_eos = false;          // true in CRANE Thinking so model cannot quit before JSON
+        bool unconstrained = false;       // true in Thinking / ToolAutoFree / ToolForbidFree
+        bool forbid_eos = false;          // true in CRANE Thinking so model cannot quit early
         bool wide_greedy_hint = false;    // true when |dfa_edges| > 1024 (caller may still use exact allowed)
         std::vector<int32_t> allowed;     // exact sorted canonical allowed tokens (empty if unconstrained or |M|==0)
+        std::vector<int32_t> forbidden_ids;  // exact sorted forbidden tokens in unconstrained tool phases
     };
 
     // Fast check whether a state is unconstrained or has forced |M(s)| == 1 (or exact allowed list).
@@ -1449,6 +1700,7 @@ public:
         mq.forbid_eos = false;
         mq.wide_greedy_hint = false;
         mq.allowed.clear();
+        mq.forbidden_ids.clear();
 
         if (s.terminated) return;
 
@@ -1457,12 +1709,38 @@ public:
             mq.forbid_eos = true;
             return;
         }
-        if (s.phase == CranePhase::InjectingCloseThink) {
-            if (s.inject_idx >= 0 && s.inject_idx < static_cast<int32_t>(forced_close_think_toks_.size())) {
-                mq.allowed.push_back(forced_close_think_toks_[s.inject_idx]);
+        if (s.phase == CranePhase::ToolAutoFree) {
+            mq.unconstrained = true;
+            mq.forbid_eos = false;
+            populate_tool_forbidden(s.trigger_tail, /*forbid_all_matches=*/false, mq.forbidden_ids);
+            return;
+        }
+        if (s.phase == CranePhase::ToolForbidFree) {
+            mq.unconstrained = true;
+            mq.forbid_eos = false;
+            populate_tool_forbidden(s.trigger_tail, /*forbid_all_matches=*/true, mq.forbidden_ids);
+            return;
+        }
+        if (s.phase == CranePhase::InjectingTokens) {
+            if (s.inject_idx >= 0 && s.inject_idx < static_cast<int32_t>(s.inject_tokens.size())) {
+                mq.allowed.push_back(s.inject_tokens[static_cast<size_t>(s.inject_idx)]);
             }
             return;
         }
+        if (s.phase == CranePhase::AfterToolCall) {
+            if (eos_id_ >= 0) mq.allowed.push_back(eos_id_);
+            if (cfg_.allow_parallel_tool_calls && s.tool_calls_emitted < cfg_.max_tool_calls) {
+                if (newline_id_ >= 0) mq.allowed.push_back(newline_id_);
+                else if (tool_call_open_id_ >= 0) mq.allowed.push_back(tool_call_open_id_);
+            }
+            std::sort(mq.allowed.begin(), mq.allowed.end());
+            mq.allowed.erase(std::unique(mq.allowed.begin(), mq.allowed.end()), mq.allowed.end());
+            return;
+        }
+
+        // DirectGrammar, InJson, or InToolCall
+        if (!has_dfa_) return;
+        const bool allow_eos_on_accept = (s.phase != CranePhase::InToolCall);
 
         const std::string& forced_L = dfa_.forced_prefix[s.dfa_state];
         if (greedy_fast_wide && forced_L.empty() && dfa_.out_degree[s.dfa_state] >= 65) {
@@ -1488,7 +1766,7 @@ public:
                 mq.allowed.push_back(tid);
             }
         }
-        if (dfa_.is_accept[s.dfa_state] && eos_id_ >= 0) {
+        if (allow_eos_on_accept && dfa_.is_accept[s.dfa_state] && eos_id_ >= 0) {
             mq.allowed.push_back(eos_id_);
         }
         std::sort(mq.allowed.begin(), mq.allowed.end());
@@ -1504,6 +1782,8 @@ public:
         const std::vector<int32_t>& cand_ids,
         int32_t active_vocab_limit
     ) const {
+        if (!has_dfa_) return -1;
+        const bool allow_eos_on_accept = (s.phase != CranePhase::InToolCall);
         const auto& edges = dfa_edges(s.dfa_state);
         float best_val = -std::numeric_limits<float>::infinity();
         int32_t best_id = -1;
@@ -1523,7 +1803,7 @@ public:
                     }
                 }
             }
-            if (dfa_.is_accept[s.dfa_state] && eos_id_ >= 0 && eos_id_ < V_eff) {
+            if (allow_eos_on_accept && dfa_.is_accept[s.dfa_state] && eos_id_ >= 0 && eos_id_ < V_eff) {
                 float lv = logits[eos_id_];
                 if (lv > best_val || (lv == best_val && (best_id < 0 || eos_id_ < best_id))) {
                     best_val = lv;
@@ -1537,7 +1817,7 @@ public:
                 if (active_vocab_limit > 0 && tid >= active_vocab_limit) continue;
                 float lv = logits[i];
                 if (!(lv > best_val || (lv == best_val && (best_id < 0 || tid < best_id)))) continue;
-                if (tid == eos_id_ && dfa_.is_accept[s.dfa_state]) {
+                if (allow_eos_on_accept && tid == eos_id_ && dfa_.is_accept[s.dfa_state]) {
                     best_val = lv;
                     best_id = tid;
                     continue;
@@ -1559,12 +1839,28 @@ public:
     bool is_token_allowed_fast(const GrammarState& s, int32_t tok_id) const {
         if (s.terminated) return false;
         if (s.phase == CranePhase::Thinking) return !tok_->is_eos(tok_id);
-        if (s.phase == CranePhase::InjectingCloseThink) {
-            return s.inject_idx >= 0
-                && s.inject_idx < static_cast<int32_t>(forced_close_think_toks_.size())
-                && forced_close_think_toks_[s.inject_idx] == tok_id;
+        if (s.phase == CranePhase::ToolAutoFree) {
+            return !is_tool_token_forbidden_fast(s.trigger_tail, tok_id, /*forbid_all_matches=*/false);
         }
-        if (tok_id == eos_id_ && dfa_.is_accept[s.dfa_state]) return true;
+        if (s.phase == CranePhase::ToolForbidFree) {
+            return !is_tool_token_forbidden_fast(s.trigger_tail, tok_id, /*forbid_all_matches=*/true);
+        }
+        if (s.phase == CranePhase::InjectingTokens) {
+            return s.inject_idx >= 0
+                && s.inject_idx < static_cast<int32_t>(s.inject_tokens.size())
+                && s.inject_tokens[static_cast<size_t>(s.inject_idx)] == tok_id;
+        }
+        if (s.phase == CranePhase::AfterToolCall) {
+            if (tok_id == eos_id_) return true;
+            if (cfg_.allow_parallel_tool_calls && s.tool_calls_emitted < cfg_.max_tool_calls) {
+                if (newline_id_ >= 0) return tok_id == newline_id_;
+                if (tool_call_open_id_ >= 0) return tok_id == tool_call_open_id_;
+            }
+            return false;
+        }
+        if (!has_dfa_) return false;
+        const bool allow_eos_on_accept = (s.phase != CranePhase::InToolCall);
+        if (allow_eos_on_accept && tok_id == eos_id_ && dfa_.is_accept[s.dfa_state]) return true;
         if (tok_->is_special_token(tok_id)) return false;
         const std::string& b = tok_->raw_token_bytes(tok_id);
         if (b.empty()) return false;
@@ -1575,7 +1871,7 @@ public:
         return is_edge_canonical_and_live(s, tok_id, nq, active_bytes);
     }
 
-    // Advance grammar state s = (phase, dfa_state, active_tok_window) by emitting `tok_id`.
+    // Advance grammar state s = (phase, dfa_state, active_tok_window, ...) by emitting `tok_id`.
     GrammarState step(const GrammarState& s, int32_t tok_id) const {
         GrammarState ns = s;
         if (ns.terminated) return ns;
@@ -1583,54 +1879,159 @@ public:
         if (ns.phase == CranePhase::Thinking) {
             ns.think_tokens += 1;
             const std::string& b = tok_->raw_token_bytes(tok_id);
-            ns.think_tail += b;
-            if (ns.think_tail.size() > 64) {
-                ns.think_tail.erase(0, ns.think_tail.size() - 64);
+            ns.trigger_tail += b;
+            if (ns.trigger_tail.size() > 64) {
+                ns.trigger_tail.erase(0, ns.trigger_tail.size() - 64);
             }
-            size_t close_pos = ns.think_tail.find("</think>");
+            size_t close_pos = ns.trigger_tail.find("</think>");
             if (close_pos != std::string::npos) {
-                // Model emitted </think> naturally -> transition directly to JSON root!
-                std::string rem = ns.think_tail.substr(close_pos + 8);
-                size_t first_non_ws = 0;
-                while (first_non_ws < rem.size() &&
-                       (rem[first_non_ws] == ' ' || rem[first_non_ws] == '\t' ||
-                        rem[first_non_ws] == '\r' || rem[first_non_ws] == '\n')) {
-                    ++first_non_ws;
-                }
-                rem.erase(0, first_non_ws);
-                ns.phase = CranePhase::InJson;
-                ns.dfa_state = dfa_.start_state;
-                ns.active_tok_window.clear();
-                ns.think_tail.clear();
-                if (!rem.empty()) {
-                    int32_t nq = dfa_.walk(ns.dfa_state, rem);
-                    if (nq >= 0) {
-                        ns.dfa_state = nq;
-                        ns.active_tok_window = tok_->encode(rem, false);
-                        tok_->trim_canonical_window(ns.active_tok_window);
+                // Model emitted </think> naturally -> transition directly to target post-think phase!
+                std::string rem = ns.trigger_tail.substr(close_pos + 8);
+                ns.trigger_tail.clear();
+                enter_post_think_phase(ns, /*from_direct_start=*/false);
+                if (ns.phase == CranePhase::InJson) {
+                    size_t first_non_ws = 0;
+                    while (first_non_ws < rem.size() &&
+                           (rem[first_non_ws] == ' ' || rem[first_non_ws] == '\t' ||
+                            rem[first_non_ws] == '\r' || rem[first_non_ws] == '\n')) {
+                        ++first_non_ws;
+                    }
+                    rem.erase(0, first_non_ws);
+                    if (!rem.empty() && has_dfa_) {
+                        int32_t nq = dfa_.walk(ns.dfa_state, rem);
+                        if (nq >= 0) {
+                            ns.dfa_state = nq;
+                            ns.active_tok_window = tok_->encode(rem, false);
+                            tok_->trim_canonical_window(ns.active_tok_window);
+                        }
+                    }
+                } else if (ns.phase == CranePhase::ToolAutoFree && !rem.empty()) {
+                    ns.trigger_tail = rem;
+                    if (ns.trigger_tail.size() > 64) {
+                        ns.trigger_tail.erase(0, ns.trigger_tail.size() - 64);
                     }
                 }
             } else if (ns.think_tokens >= cfg_.max_think_tokens) {
-                // Deterministic CRANE cutoff -> Jump-Forward inject </think>\n
-                ns.phase = CranePhase::InjectingCloseThink;
-                ns.inject_idx = 0;
-                ns.think_tail.clear();
+                // Deterministic CRANE cutoff -> Jump-Forward inject </think>\n (+ <tool_call>\n if Required/Named!)
+                enter_crane_cutoff(ns);
             }
             return ns;
         }
 
-        if (ns.phase == CranePhase::InjectingCloseThink) {
+        if (ns.phase == CranePhase::InjectingTokens) {
             ns.inject_idx += 1;
-            if (ns.inject_idx >= static_cast<int32_t>(forced_close_think_toks_.size())) {
-                ns.phase = CranePhase::InJson;
-                ns.dfa_state = dfa_.start_state;
-                ns.active_tok_window.clear();
+            if (ns.inject_idx >= static_cast<int32_t>(ns.inject_tokens.size())) {
+                CranePhase next_ph = ns.post_inject_phase;
+                ns.inject_tokens.clear();
+                ns.inject_idx = 0;
+                ns.is_crane_cutoff_inject = false;
+                ns.phase = next_ph;
+                if (next_ph == CranePhase::InJson || next_ph == CranePhase::InToolCall) {
+                    ns.dfa_state = has_dfa_ ? dfa_.start_state : 0;
+                    ns.active_tok_window.clear();
+                    ns.trigger_tail.clear();
+                    if (next_ph == CranePhase::InToolCall) {
+                        ns.in_tool_call_span = true;
+                        ns.current_tool_json.clear();
+                    }
+                } else if (next_ph == CranePhase::AfterToolCall) {
+                    ns.in_tool_call_span = false;
+                    if (!ns.current_tool_json.empty()) {
+                        ns.completed_tool_jsons.push_back(ns.current_tool_json);
+                        ns.current_tool_json.clear();
+                    }
+                    ns.tool_calls_emitted += 1;
+                    ns.trigger_tail.clear();
+                } else {
+                    ns.trigger_tail.clear();
+                }
             }
             return ns;
         }
 
-        // DirectGrammar or InJson
-        if (tok_->is_eos(tok_id)) {
+        if (ns.phase == CranePhase::ToolAutoFree) {
+            if (tok_->is_eos(tok_id)) {
+                ns.terminated = true;
+                return ns;
+            }
+            if (tool_call_open_id_ >= 0 && tok_id == tool_call_open_id_) {
+                ns.phase = CranePhase::InjectingTokens;
+                ns.inject_tokens = forced_newline_toks_;
+                ns.inject_idx = 0;
+                ns.post_inject_phase = CranePhase::InToolCall;
+                ns.is_crane_cutoff_inject = false;
+                ns.trigger_tail.clear();
+                ns.current_tool_json.clear();
+                return ns;
+            }
+            const std::string& b = tok_->raw_token_bytes(tok_id);
+            ns.trigger_tail += b;
+            if (ns.trigger_tail.size() > 64) {
+                ns.trigger_tail.erase(0, ns.trigger_tail.size() - 64);
+            }
+            static constexpr std::string_view kOpenNl = "<tool_call>\n";
+            static constexpr std::string_view kOpen = "<tool_call>";
+            if (ns.trigger_tail.size() >= kOpenNl.size()
+                && std::string_view(ns.trigger_tail).substr(ns.trigger_tail.size() - kOpenNl.size()) == kOpenNl) {
+                ns.phase = CranePhase::InToolCall;
+                ns.dfa_state = has_dfa_ ? dfa_.start_state : 0;
+                ns.active_tok_window.clear();
+                ns.trigger_tail.clear();
+                ns.in_tool_call_span = true;
+                ns.current_tool_json.clear();
+            } else if (ns.trigger_tail.size() >= kOpen.size()
+                && std::string_view(ns.trigger_tail).substr(ns.trigger_tail.size() - kOpen.size()) == kOpen) {
+                ns.phase = CranePhase::InjectingTokens;
+                ns.inject_tokens = forced_newline_toks_;
+                ns.inject_idx = 0;
+                ns.post_inject_phase = CranePhase::InToolCall;
+                ns.is_crane_cutoff_inject = false;
+                ns.trigger_tail.clear();
+                ns.current_tool_json.clear();
+            }
+            return ns;
+        }
+
+        if (ns.phase == CranePhase::ToolForbidFree) {
+            if (tok_->is_eos(tok_id)) {
+                ns.terminated = true;
+                return ns;
+            }
+            const std::string& b = tok_->raw_token_bytes(tok_id);
+            ns.trigger_tail += b;
+            if (ns.trigger_tail.size() > 64) {
+                ns.trigger_tail.erase(0, ns.trigger_tail.size() - 64);
+            }
+            return ns;
+        }
+
+        if (ns.phase == CranePhase::AfterToolCall) {
+            if (tok_->is_eos(tok_id)) {
+                ns.terminated = true;
+                return ns;
+            }
+            if (tool_call_open_id_ >= 0 && tok_id == tool_call_open_id_) {
+                ns.phase = CranePhase::InjectingTokens;
+                ns.inject_tokens = forced_newline_toks_;
+                ns.inject_idx = 0;
+                ns.post_inject_phase = CranePhase::InToolCall;
+                ns.is_crane_cutoff_inject = false;
+            } else {
+                ns.phase = CranePhase::InjectingTokens;
+                ns.inject_tokens = forced_open_tool_call_toks_;
+                ns.inject_idx = 0;
+                ns.post_inject_phase = CranePhase::InToolCall;
+                ns.is_crane_cutoff_inject = false;
+            }
+            return ns;
+        }
+
+        // DirectGrammar, InJson, or InToolCall
+        if (ns.phase != CranePhase::InToolCall && tok_->is_eos(tok_id)) {
+            ns.terminated = true;
+            return ns;
+        }
+        if (!has_dfa_) {
             ns.terminated = true;
             return ns;
         }
@@ -1643,16 +2044,143 @@ public:
         ns.dfa_state = nq;
         ns.active_tok_window.push_back(tok_id);
         tok_->trim_canonical_window(ns.active_tok_window);
+
+        if (ns.phase == CranePhase::InToolCall) {
+            ns.current_tool_json += b;
+            // Zero-token terminal transition: object schema closes strictly on '}' (out_degree == 0),
+            // immediately queueing `\n</tool_call>` via InjectingTokens -> AfterToolCall!
+            if (dfa_.is_accept[nq] && dfa_.out_degree[nq] == 0) {
+                ns.phase = CranePhase::InjectingTokens;
+                ns.inject_tokens = forced_close_tool_call_toks_;
+                ns.inject_idx = 0;
+                ns.post_inject_phase = CranePhase::AfterToolCall;
+                ns.is_crane_cutoff_inject = false;
+            }
+        }
         return ns;
     }
 
 private:
+    void enter_post_think_phase(GrammarState& s, bool from_direct_start) const {
+        s.inject_tokens.clear();
+        s.inject_idx = 0;
+        s.is_crane_cutoff_inject = false;
+        s.trigger_tail.clear();
+        if (cfg_.tool_mode == ToolMode::None) {
+            s.phase = from_direct_start ? CranePhase::DirectGrammar : CranePhase::InJson;
+            s.dfa_state = has_dfa_ ? dfa_.start_state : 0;
+            s.active_tok_window.clear();
+        } else if (cfg_.tool_mode == ToolMode::Auto) {
+            s.phase = CranePhase::ToolAutoFree;
+        } else if (cfg_.tool_mode == ToolMode::Required || cfg_.tool_mode == ToolMode::Named) {
+            s.phase = CranePhase::InjectingTokens;
+            s.inject_tokens = forced_open_tool_call_toks_;
+            s.inject_idx = 0;
+            s.post_inject_phase = CranePhase::InToolCall;
+        } else {
+            s.phase = CranePhase::ToolForbidFree;
+        }
+    }
+
+    void enter_crane_cutoff(GrammarState& s) const {
+        s.phase = CranePhase::InjectingTokens;
+        s.inject_tokens = forced_close_think_toks_;
+        s.inject_idx = 0;
+        s.is_crane_cutoff_inject = true;
+        s.trigger_tail.clear();
+        if (cfg_.tool_mode == ToolMode::None) {
+            s.post_inject_phase = CranePhase::InJson;
+        } else if (cfg_.tool_mode == ToolMode::Auto) {
+            s.post_inject_phase = CranePhase::ToolAutoFree;
+        } else if (cfg_.tool_mode == ToolMode::Required || cfg_.tool_mode == ToolMode::Named) {
+            // Fuse </think>\n + <tool_call>\n into a single InjectingTokens queue (zero nested hops!)
+            s.inject_tokens.insert(
+                s.inject_tokens.end(),
+                forced_open_tool_call_toks_.begin(),
+                forced_open_tool_call_toks_.end());
+            s.post_inject_phase = CranePhase::InToolCall;
+        } else {
+            s.post_inject_phase = CranePhase::ToolForbidFree;
+        }
+    }
+
+    // Longest suffix length p in [1..10] of `tail` matching prefix of "<tool_call>"
+    static size_t open_tag_prefix_overlap(std::string_view tail) {
+        static constexpr std::string_view kOpenTag = "<tool_call>";
+        size_t max_p = std::min<size_t>(tail.size(), kOpenTag.size() - 1);
+        for (size_t p = max_p; p >= 1; --p) {
+            if (tail.substr(tail.size() - p) == kOpenTag.substr(0, p)) {
+                return p;
+            }
+        }
+        return 0;
+    }
+
+    bool is_tool_token_forbidden_fast(std::string_view tail, int32_t tid, bool forbid_all_matches) const {
+        static constexpr std::string_view kOpenTag = "<tool_call>";
+        if (forbid_all_matches && tid == tool_call_open_id_) return true;
+        if (!forbid_all_matches && tid == tool_call_open_id_) return false;
+        const std::string& b = tok_->raw_token_bytes(tid);
+        if (b.empty()) return false;
+        std::string combined;
+        size_t keep = std::min<size_t>(tail.size(), kOpenTag.size() - 1);
+        combined.reserve(keep + b.size());
+        combined.append(tail.data() + (tail.size() - keep), keep);
+        combined.append(b);
+        size_t pos = combined.find(kOpenTag);
+        if (pos == std::string::npos) return false;
+        if (forbid_all_matches) return true;
+        std::string_view after(combined.data() + pos + kOpenTag.size(), combined.size() - (pos + kOpenTag.size()));
+        return !after.empty() && after != "\n";
+    }
+
+    void populate_tool_forbidden(std::string_view tail, bool forbid_all_matches, std::vector<int32_t>& out) const {
+        static constexpr std::string_view kOpenTag = "<tool_call>";
+        out = forbid_all_matches ? forbid_literal_tool_toks_ : auto_overshoot_literal_toks_;
+
+        size_t p = open_tag_prefix_overlap(tail);
+        if (p == 0) return;
+
+        std::string_view rem = kOpenTag.substr(p);
+        uint8_t first_b = static_cast<uint8_t>(rem[0]);
+        const auto& bucket = tok_->tokens_by_first_byte()[first_b];
+        bool added = false;
+        for (int32_t tid : bucket) {
+            const std::string& b = tok_->raw_token_bytes(tid);
+            if (b.size() < rem.size()) continue;
+            if (std::string_view(b).substr(0, rem.size()) != rem) continue;
+            if (forbid_all_matches) {
+                out.push_back(tid);
+                added = true;
+            } else {
+                std::string_view after(b.data() + rem.size(), b.size() - rem.size());
+                if (!after.empty() && after != "\n") {
+                    out.push_back(tid);
+                    added = true;
+                }
+            }
+        }
+        if (added) {
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+        }
+    }
+
     bool compiled_ = false;
+    bool has_dfa_ = false;
     const BpeTokenizer* tok_ = nullptr;
     GrammarConfig cfg_{};
     int32_t eos_id_ = -1;
+    int32_t tool_call_open_id_ = -1;
+    int32_t tool_call_close_id_ = -1;
+    int32_t newline_id_ = -1;
     grammar_detail::ByteDfa dfa_{};
     std::vector<int32_t> forced_close_think_toks_;
+    std::vector<int32_t> forced_newline_toks_;
+    std::vector<int32_t> forced_open_tool_call_toks_;
+    std::vector<int32_t> forced_close_tool_call_toks_;
+    std::vector<int32_t> forbid_literal_tool_toks_;
+    std::vector<int32_t> auto_overshoot_literal_toks_;
     mutable std::vector<std::vector<std::pair<int32_t, int32_t>>> dfa_edge_cache_;
     mutable std::vector<uint8_t> dfa_edge_ready_;
 };

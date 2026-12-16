@@ -854,6 +854,260 @@ theorem kv_map_stale_tail_overwrite_safe {Val : Type}
         omega
       exact hslots s hslt
 
+/-! ## T5a: LCP Prefix-KV Reuse Soundness, Dual-Engine Sync & Positive Mismatch Counterexample -/
+
+/-- Causal prefix-indexed KV entries for positions `[start .. tokens.length - 1]`.
+    Entry at position `p = start + i` depends strictly on `tokens.take (p + 1)`. -/
+def kvEntriesFrom {Tok Val : Type} (kvEntry : List Tok → Val) (tokens : List Tok) (start : Nat) :
+    List Val :=
+  (List.range (tokens.length - start)).map (fun i => kvEntry (tokens.take (start + i + 1)))
+
+theorem kvEntriesFrom_length {Tok Val : Type} (kvEntry : List Tok → Val)
+    (tokens : List Tok) (start : Nat) :
+    (kvEntriesFrom kvEntry tokens start).length = tokens.length - start := by
+  simp [kvEntriesFrom]
+
+theorem kvEntriesFrom_getElem {Tok Val : Type} (kvEntry : List Tok → Val)
+    (tokens : List Tok) (start i : Nat) (hi : i < (kvEntriesFrom kvEntry tokens start).length) :
+    (kvEntriesFrom kvEntry tokens start)[i]'hi = kvEntry (tokens.take (start + i + 1)) := by
+  simp [kvEntriesFrom]
+
+/-- Explicit validity hypothesis: `kv` encodes exact causal entries of `tokens` on `[0 .. n - 1]`. -/
+def KvValid {Tok Val : Type} (kvEntry : List Tok → Val)
+    (kv : KvCache Val) (tokens : List Tok) (n : Nat) : Prop :=
+  n ≤ kv.len ∧ n ≤ tokens.length ∧ ∀ i, i < n → kv.slots i = kvEntry (tokens.take (i + 1))
+
+/-- Exact prefix agreement of two token sequences on `[0 .. common - 1]`. -/
+def PrefixAgree {Tok : Type} (a b : List Tok) (common : Nat) : Prop :=
+  common ≤ a.length ∧ common ≤ b.length ∧ ∀ i, i < common → a[i]? = b[i]?
+
+theorem take_eq_of_prefix_agree {Tok : Type} {a b : List Tok} {common m : Nat}
+    (hagree : PrefixAgree a b common) (hm : m ≤ common) :
+    a.take m = b.take m := by
+  rcases hagree with ⟨ha, hb, hidx⟩
+  refine List.ext_getElem? (fun i => ?_)
+  by_cases hi : i < m
+  · rw [List.getElem?_take_of_lt hi, List.getElem?_take_of_lt hi]
+    exact hidx i (by omega)
+  · rw [List.getElem?_eq_none (by simp; omega), List.getElem?_eq_none (by simp; omega)]
+
+/-- **Theorem T5a (LCP Prefix-KV Reuse Soundness):**
+    Assuming `kvOld` validly stores `tokensOld` on `[0 .. common - 1]` and `tokensOld`, `tokensNew`
+    agree on `[0 .. common - 1]`, rolling back `kvOld` to `common` and prefilling ONLY the suffix
+    `tokensNew[common ..]` produces a KV cache causally identical (`KvCausalEq`) to prefilling
+    `tokensNew` from an empty KV cache! -/
+theorem lcp_prefix_kv_reuse_sound {Tok Val : Type}
+    (kvEntry : List Tok → Val) (emptyVal : Val)
+    (kvOld : KvCache Val) (tokensOld tokensNew : List Tok) (common : Nat)
+    (hvalid : KvValid kvEntry kvOld tokensOld common)
+    (hagree : PrefixAgree tokensOld tokensNew common) :
+    let kvReused := kvWriteBatch (kvRollback kvOld common) common (kvEntriesFrom kvEntry tokensNew common)
+    let kvFresh  := kvWriteBatch ⟨fun _ => emptyVal, 0⟩ 0 (kvEntriesFrom kvEntry tokensNew 0)
+    KvCausalEq kvReused kvFresh := by
+  rcases hvalid with ⟨_, _, hslotsOld⟩
+  have hcm : common ≤ tokensNew.length := hagree.2.1
+  constructor
+  · dsimp only [kvWriteBatch, kvRollback]
+    rw [kvEntriesFrom_length, kvEntriesFrom_length]
+    omega
+  · intro s hs
+    dsimp only [kvWriteBatch, kvRollback] at hs ⊢
+    rw [kvEntriesFrom_length] at hs
+    have hsltNew : s < tokensNew.length := by omega
+    have hfreshBound : 0 ≤ s ∧ s < 0 + (kvEntriesFrom kvEntry tokensNew 0).length := by
+      rw [kvEntriesFrom_length]; omega
+    rw [dite_eq_left hfreshBound]
+    have hfreshEq : (kvEntriesFrom kvEntry tokensNew 0)[s - 0]'(by rw [kvEntriesFrom_length]; omega)
+        = kvEntry (tokensNew.take (s + 1)) := by
+      rw [kvEntriesFrom_getElem]
+      simp
+    rw [hfreshEq]
+    by_cases hge : common ≤ s
+    · have hreuseBound : common ≤ s ∧ s < common + (kvEntriesFrom kvEntry tokensNew common).length := by
+        rw [kvEntriesFrom_length]; omega
+      rw [dite_eq_left hreuseBound, kvEntriesFrom_getElem]
+      have hpos : common + (s - common) + 1 = s + 1 := by omega
+      rw [hpos]
+    · have hnot : ¬ (common ≤ s ∧ s < common + (kvEntriesFrom kvEntry tokensNew common).length) := by omega
+      rw [dite_eq_right hnot, hslotsOld s (by omega), take_eq_of_prefix_agree hagree (by omega)]
+
+/-- **Theorem T5a-Sync (Dual-Engine Target + Draft Prefix-Cache Synchronization):**
+    Clamping `cEff = min common (min kvT.len kvD.len)` guarantees that rolling back BOTH target
+    and draft caches to `cEff` and prefilling `tokensNew[cEff ..]` preserves exact causal
+    equivalence on BOTH engines AND exact post-prefill cursor equality `kvT'.len = kvD'.len = |tokensNew|`. -/
+theorem dual_engine_prefix_sync_exact {Tok ValT ValD : Type}
+    (kvEntryT : List Tok → ValT) (kvEntryD : List Tok → ValD)
+    (emptyT : ValT) (emptyD : ValD)
+    (kvT : KvCache ValT) (kvD : KvCache ValD)
+    (tokensOld tokensNew : List Tok) (common : Nat)
+    (hvalidT : KvValid kvEntryT kvT tokensOld (min common (min kvT.len kvD.len)))
+    (hvalidD : KvValid kvEntryD kvD tokensOld (min common (min kvT.len kvD.len)))
+    (hagree : PrefixAgree tokensOld tokensNew common) :
+    let cEff := min common (min kvT.len kvD.len)
+    let kvT' := kvWriteBatch (kvRollback kvT cEff) cEff (kvEntriesFrom kvEntryT tokensNew cEff)
+    let kvD' := kvWriteBatch (kvRollback kvD cEff) cEff (kvEntriesFrom kvEntryD tokensNew cEff)
+    let kvTFresh := kvWriteBatch ⟨fun _ => emptyT, 0⟩ 0 (kvEntriesFrom kvEntryT tokensNew 0)
+    let kvDFresh := kvWriteBatch ⟨fun _ => emptyD, 0⟩ 0 (kvEntriesFrom kvEntryD tokensNew 0)
+    KvCausalEq kvT' kvTFresh ∧
+    KvCausalEq kvD' kvDFresh ∧
+    kvT'.len = kvD'.len ∧
+    kvT'.len = tokensNew.length := by
+  have hagreeEff : PrefixAgree tokensOld tokensNew (min common (min kvT.len kvD.len)) := by
+    rcases hagree with ⟨ha, hb, hidx⟩
+    exact ⟨by omega, by omega, fun i hi => hidx i (by omega)⟩
+  have hT := lcp_prefix_kv_reuse_sound kvEntryT emptyT kvT tokensOld tokensNew
+    (min common (min kvT.len kvD.len)) hvalidT hagreeEff
+  have hD := lcp_prefix_kv_reuse_sound kvEntryD emptyD kvD tokensOld tokensNew
+    (min common (min kvT.len kvD.len)) hvalidD hagreeEff
+  refine ⟨hT, hD, ?_, ?_⟩
+  · dsimp only [kvWriteBatch, kvRollback]
+    rw [kvEntriesFrom_length, kvEntriesFrom_length]
+  · dsimp only [kvWriteBatch, kvRollback]
+    rw [kvEntriesFrom_length]
+    have hcm : min common (min kvT.len kvD.len) ≤ tokensNew.length := hagreeEff.2.1
+    omega
+
+/-- **Theorem T5a-Counterexample (Positive Prefix-Mismatch Non-Soundness):**
+    If `kvEntry` is injective on prefixes and `tokensOld[k]? ≠ tokensNew[k]?` at some `k < common`,
+    then rolling back to `common` is STRICTLY INEQUIVALENT (`¬ KvCausalEq`) to fresh prefill! -/
+theorem prefix_mismatch_not_sound {Tok Val : Type}
+    (kvEntry : List Tok → Val) (emptyVal : Val)
+    (hinj : ∀ u v, kvEntry u = kvEntry v → u = v)
+    (kvOld : KvCache Val) (tokensOld tokensNew : List Tok) (common k : Nat)
+    (hvalid : KvValid kvEntry kvOld tokensOld common)
+    (hnewLen : common ≤ tokensNew.length)
+    (hk : k < common)
+    (hmismatch : tokensOld[k]? ≠ tokensNew[k]?) :
+    let kvReused := kvWriteBatch (kvRollback kvOld common) common (kvEntriesFrom kvEntry tokensNew common)
+    let kvFresh  := kvWriteBatch ⟨fun _ => emptyVal, 0⟩ 0 (kvEntriesFrom kvEntry tokensNew 0)
+    ¬ KvCausalEq kvReused kvFresh := by
+  intro kvReused kvFresh heq
+  rcases hvalid with ⟨_, _, hslotsOld⟩
+  rcases heq with ⟨_, hslotsEq⟩
+  have hkLen : k < kvReused.len := by
+    dsimp only [kvReused, kvWriteBatch, kvRollback]
+    rw [kvEntriesFrom_length]
+    omega
+  have hslotK := hslotsEq k hkLen
+  dsimp only [kvReused, kvFresh, kvWriteBatch, kvRollback] at hslotK
+  have hnot : ¬ (common ≤ k ∧ k < common + (kvEntriesFrom kvEntry tokensNew common).length) := by omega
+  have hfreshB : 0 ≤ k ∧ k < 0 + (kvEntriesFrom kvEntry tokensNew 0).length := by
+    rw [kvEntriesFrom_length]; omega
+  rw [dite_eq_right hnot, dite_eq_left hfreshB, hslotsOld k hk, kvEntriesFrom_getElem] at hslotK
+  simp only [Nat.zero_add, Nat.sub_zero] at hslotK
+  have htakeEq : tokensOld.take (k + 1) = tokensNew.take (k + 1) := hinj _ _ hslotK
+  have hkIdx : (tokensOld.take (k + 1))[k]? = (tokensNew.take (k + 1))[k]? :=
+    congrArg (fun l => l[k]?) htakeEq
+  rw [List.getElem?_take_of_lt (by omega), List.getElem?_take_of_lt (by omega)] at hkIdx
+  exact hmismatch hkIdx
+
+/-! ## T5b: 7-Phase Dynamic `<tool_call>` Automaton Equivalence & Bounded-Call Safety -/
+
+/-- Exact 7-phase agentic grammar automaton covering CRANE `<think>`, OpenAI `tools`/`tool_choice`
+    (`auto`/`required`/`named`/`none`), unified `InjectingTokens` queue, and parallel multi-call loops. -/
+inductive AgentPhase where
+  | DirectGrammar
+  | Thinking
+  | ToolAutoFree
+  | InjectingTokens
+  | InToolCall
+  | AfterToolCall
+  | ToolForbidFree
+  deriving DecidableEq
+
+/-- Full deterministic state of the 7-phase agentic grammar FSM (copied & rolled back atomically
+    per speculative draft step). -/
+structure AgentFsmState (DfaState Tok : Type) where
+  phase : AgentPhase
+  postInjectPhase : AgentPhase
+  injectTokens : List Tok
+  injectIdx : Nat
+  thinkTokens : Nat
+  toolCallsEmitted : Nat
+  maxToolCalls : Nat
+  dfaState : DfaState
+  terminated : Bool
+  deriving DecidableEq
+
+/-- A well-formed 7-phase agentic grammar specification:
+    - In `InjectingTokens` with `injectIdx < injectTokens.length`, the unique legal token is
+      `[injectTokens[injectIdx]]` (`|M| = 1` Jump-Forward);
+    - Every transition increases `toolCallsEmitted` by at most `1`, and ONLY when
+      `toolCallsEmitted < maxToolCalls` (never exceeding `maxToolCalls`, while keeping `maxToolCalls` fixed). -/
+structure AgentGrammarSpec (DfaState Tok : Type) where
+  step : AgentFsmState DfaState Tok → Tok → AgentFsmState DfaState Tok
+  allowed : AgentFsmState DfaState Tok → List Tok
+  hMaxConst : ∀ s t, (step s t).maxToolCalls = s.maxToolCalls
+  hCallsBounded : ∀ s t, t ∈ allowed s →
+      s.toolCallsEmitted ≤ s.maxToolCalls →
+      (step s t).toolCallsEmitted ≤ (step s t).maxToolCalls
+
+def AgentGrammarSpec.toDFA {DfaState Tok : Type} (G : AgentGrammarSpec DfaState Tok) :
+    GrammarDFA (AgentFsmState DfaState Tok) Tok :=
+  ⟨G.step, G.allowed⟩
+
+/-- **Theorem T5b-Greedy (7-Phase Dynamic `<tool_call>` Fused `F + D` Observational Equivalence):**
+    For ANY 7-phase `AgentGrammarSpec` (covering `DirectGrammar`, `Thinking`, `ToolAutoFree`,
+    `InjectingTokens`, `InToolCall`, `AfterToolCall`, `ToolForbidFree`), both Immediate-Prefill `F`
+    and Fused `F + D` speculative verification with full `AgentFsmState` rollback are observationally
+    equivalent to stepwise masked decoding under the same 7-phase DFA! -/
+theorem tool_phase_fd_obs_equiv {DfaState Tok : Type}
+    (G : AgentGrammarSpec DfaState Tok)
+    (oracle : AgentFsmState DfaState Tok → List Tok → Tok)
+    (st : DecodeState (AgentFsmState DfaState Tok) Tok)
+    {F D_acc : List Tok} {sL sAcc : AgentFsmState DfaState Tok}
+    (hF : ForcedChain G.toDFA st.gstate F sL)
+    (hAcc : AcceptedDraftPrefix G.toDFA oracle sL (st.emitted ++ F) D_acc sAcc) :
+    immediatePrefillStep G.toDFA oracle st F sL =
+      stepwiseRun G.toDFA oracle (F.length + 1) st ∧
+    fusedFDStepNonTerminal G.toDFA oracle st F D_acc sAcc =
+      stepwiseRun G.toDFA oracle (F.length + D_acc.length + 1) st := by
+  exact ⟨immediate_prefill_obs_equiv G.toDFA oracle st hF,
+         fused_fd_obs_equiv G.toDFA oracle st hF hAcc⟩
+
+/-- **Theorem T5b-Stochastic (7-Phase Dynamic `<tool_call>` Masked Leviathan–Kalman Exact Identity):**
+    Under exact `head_mode = fp16` target probabilities, multi-step stateful masked Leviathan–Kalman
+    speculative decoding across all 7 dynamic phases (including `ToolAutoFree -> InjectingTokens -> InToolCall`
+    and `AfterToolCall` multi-call transitions) preserves the EXACT stepwise target joint distribution! -/
+theorem tool_phase_lk_multistep_exact {DfaState Tok : Type} [DecidableEq Tok]
+    (G : AgentGrammarSpec DfaState Tok)
+    (Mdl : StatefulSpecModel (AgentFsmState DfaState Tok) Tok G.toDFA) (eos : Tok)
+    (w : List Tok) (s : AgentFsmState DfaState Tok) (hist : List Tok) :
+    PosQ.equiv (jointSpecLKProb G.toDFA Mdl eos s hist w)
+               (jointTargetProb G.toDFA Mdl eos s hist w) :=
+  masked_lk_multistep_exact G.toDFA Mdl eos w s hist
+
+/-- Fuel-bounded rollout over the 7-phase FSM (finite `fuel` models `max_new_tokens` termination,
+    explicitly separated from the `toolCallsEmitted ≤ maxToolCalls` safety invariant). -/
+def agentRollout {DfaState Tok : Type} (G : AgentGrammarSpec DfaState Tok)
+    (pick : AgentFsmState DfaState Tok → Option Tok) :
+    Nat → AgentFsmState DfaState Tok → AgentFsmState DfaState Tok
+  | 0, s => s
+  | fuel + 1, s =>
+      match pick s with
+      | none => s
+      | some t => agentRollout G pick fuel (G.step s t)
+
+/-- **Theorem T5b-Safety (Bounded Parallel Tool-Call Safety Under Arbitrary `fuel`):**
+    If every chosen token `t` is legal (`t ∈ G.allowed s`) and the initial state satisfies
+    `s.toolCallsEmitted ≤ s.maxToolCalls`, then for EVERY `fuel : Nat` (matching `max_new_tokens`),
+    the resulting 7-phase FSM state preserves `toolCallsEmitted ≤ maxToolCalls`! -/
+theorem tool_phase_max_calls_invariant {DfaState Tok : Type}
+    (G : AgentGrammarSpec DfaState Tok)
+    (pick : AgentFsmState DfaState Tok → Option Tok)
+    (hpick : ∀ s t, pick s = some t → t ∈ G.allowed s)
+    (fuel : Nat) (s : AgentFsmState DfaState Tok)
+    (hinit : s.toolCallsEmitted ≤ s.maxToolCalls) :
+    (agentRollout G pick fuel s).toolCallsEmitted ≤ (agentRollout G pick fuel s).maxToolCalls := by
+  induction fuel generalizing s with
+  | zero => exact hinit
+  | succ k ih =>
+      dsimp only [agentRollout]
+      cases hp : pick s with
+      | none => exact hinit
+      | some t =>
+          exact ih (G.step s t) (G.hCallsBounded s t (hpick s t hp) hinit)
+
 end SpecGrammarLUT
 
 -- Exact axiom audit (MUST contain ONLY standard Lean core axioms: propext, Quot.sound, Classical.choice;
@@ -867,3 +1121,9 @@ end SpecGrammarLUT
 #print axioms SpecGrammarLUT.prefix_rms_squared_variance_conservation
 #print axioms SpecGrammarLUT.kv_map_spec_rollback_invariance
 #print axioms SpecGrammarLUT.kv_map_stale_tail_overwrite_safe
+#print axioms SpecGrammarLUT.lcp_prefix_kv_reuse_sound
+#print axioms SpecGrammarLUT.dual_engine_prefix_sync_exact
+#print axioms SpecGrammarLUT.prefix_mismatch_not_sound
+#print axioms SpecGrammarLUT.tool_phase_fd_obs_equiv
+#print axioms SpecGrammarLUT.tool_phase_lk_multistep_exact
+#print axioms SpecGrammarLUT.tool_phase_max_calls_invariant

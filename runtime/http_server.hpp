@@ -57,6 +57,7 @@ struct HttpServerConfig {
     InferenceEngine* draft_engine = nullptr;  // optional Branch-1C SpeculativePairEngine
     int default_draft_k = 0;
     bool enable_jump_forward = true;
+    bool enable_prefix_cache = false;         // opt-in zero-VRAM single-slot LCP prefix KV reuse
 };
 
 namespace http_detail {
@@ -153,10 +154,45 @@ struct CompletionReq {
     SamplingParams sampling{};
     bool stream = false;
 
-    // SphereLUT v2 OpenAI response_format + CRANE + regex fields
+    // SphereLUT v2/v2.1 OpenAI response_format + CRANE + regex + tools + stop fields
     bool has_grammar = false;
+    bool has_response_format_constraint = false;
+    bool parallel_tool_calls = true;
     GrammarConfig grammar_cfg{};
+    std::vector<std::string> tool_defs;
+    std::vector<std::string> stop_strings;
 };
+
+struct SseDisconnect {};
+
+inline std::pair<std::string, std::string> parse_tool_call_name_and_args(std::string_view tool_json) {
+    JsonValue obj = grammar_detail::parse_json_strict(tool_json);
+    if (obj.kind != JsonValue::Kind::Object) {
+        throw GrammarCompileError("Tool call payload is not a JSON object");
+    }
+    const auto* nv = obj.find("name");
+    const auto* av = obj.find("arguments");
+    std::string fn_name = (nv && nv->kind == JsonValue::Kind::String) ? nv->str_val : std::string();
+    std::string fn_args = av ? grammar_detail::serialize_json_compact(*av) : std::string("{}");
+    return {std::move(fn_name), std::move(fn_args)};
+}
+
+inline std::string strip_emitted_tool_call_suffix(std::string_view decoded_text, bool is_crane) {
+    size_t search_from = 0;
+    if (is_crane) {
+        size_t close_think = decoded_text.find("</think>");
+        if (close_think != std::string_view::npos) {
+            search_from = close_think + 8;
+        }
+    }
+    size_t tc_pos = decoded_text.find("<tool_call>", search_from);
+    if (tc_pos == std::string_view::npos) return std::string(decoded_text);
+    std::string prefix(decoded_text.substr(0, tc_pos));
+    while (!prefix.empty() && (prefix.back() == '\n' || prefix.back() == '\r' || prefix.back() == ' ')) {
+        prefix.pop_back();
+    }
+    return prefix;
+}
 
 inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
     CompletionReq req;
@@ -180,8 +216,58 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
         for (const auto& item : mv->arr_val) {
             if (item.kind != JsonValue::Kind::Object) continue;
             ChatMessage msg;
-            if (const auto* rv = item.find("role"); rv && rv->kind == JsonValue::Kind::String) msg.role = rv->str_val;
-            if (const auto* cv = item.find("content"); cv && cv->kind == JsonValue::Kind::String) msg.content = cv->str_val;
+            if (const auto* rv = item.find("role"); rv && rv->kind == JsonValue::Kind::String) {
+                msg.role = rv->str_val;
+            }
+            if (const auto* cv = item.find("content")) {
+                if (cv->kind == JsonValue::Kind::String) {
+                    msg.content = cv->str_val;
+                } else if (cv->kind != JsonValue::Kind::Null) {
+                    throw GrammarCompileError("messages[].content must be a string or null");
+                }
+            }
+            if (const auto* tcid = item.find("tool_call_id"); tcid && tcid->kind == JsonValue::Kind::String) {
+                msg.tool_call_id = tcid->str_val;
+            }
+            if (const auto* tcs = item.find("tool_calls"); tcs && tcs->kind != JsonValue::Kind::Null) {
+                if (tcs->kind != JsonValue::Kind::Array) {
+                    throw GrammarCompileError("messages[].tool_calls must be a JSON array");
+                }
+                for (const auto& tc : tcs->arr_val) {
+                    if (tc.kind != JsonValue::Kind::Object) {
+                        throw GrammarCompileError("Each element of tool_calls must be an object");
+                    }
+                    ToolCallSpec spec;
+                    if (const auto* idv = tc.find("id"); idv && idv->kind == JsonValue::Kind::String) {
+                        spec.id = idv->str_val;
+                    }
+                    const auto* fn = tc.find("function");
+                    if (!fn || fn->kind != JsonValue::Kind::Object) {
+                        throw GrammarCompileError("messages[].tool_calls[].function must be an object");
+                    }
+                    const auto* fn_name = fn->find("name");
+                    if (!fn_name || fn_name->kind != JsonValue::Kind::String || fn_name->str_val.empty()) {
+                        throw GrammarCompileError("messages[].tool_calls[].function.name must be a non-empty string");
+                    }
+                    spec.name = fn_name->str_val;
+                    if (const auto* fn_args = fn->find("arguments")) {
+                        if (fn_args->kind == JsonValue::Kind::String) {
+                            JsonValue parsed_args = grammar_detail::parse_json_strict(fn_args->str_val);
+                            if (parsed_args.kind != JsonValue::Kind::Object) {
+                                throw GrammarCompileError("tool_calls[].function.arguments string must parse to a JSON object");
+                            }
+                            spec.arguments_json = grammar_detail::serialize_json_compact(parsed_args);
+                        } else if (fn_args->kind == JsonValue::Kind::Object) {
+                            spec.arguments_json = grammar_detail::serialize_json_compact(*fn_args);
+                        } else {
+                            throw GrammarCompileError("tool_calls[].function.arguments must be a JSON string or object");
+                        }
+                    } else {
+                        spec.arguments_json = "{}";
+                    }
+                    msg.tool_calls.push_back(std::move(spec));
+                }
+            }
             req.messages.push_back(std::move(msg));
         }
     }
@@ -218,11 +304,38 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
     if (const auto* mtt = root.find("max_think_tokens"); mtt && mtt->kind == JsonValue::Kind::Number) {
         req.grammar_cfg.max_think_tokens = std::clamp<int32_t>(static_cast<int32_t>(mtt->num_val), 0, 4096);
     }
+    if (const auto* ptc = root.find("parallel_tool_calls"); ptc && ptc->kind != JsonValue::Kind::Null) {
+        if (ptc->kind != JsonValue::Kind::Bool) {
+            throw GrammarCompileError("parallel_tool_calls must be a boolean");
+        }
+        req.parallel_tool_calls = ptc->bool_val;
+    }
+    if (const auto* stop_v = root.find("stop"); stop_v && stop_v->kind != JsonValue::Kind::Null) {
+        if (stop_v->kind == JsonValue::Kind::String) {
+            if (stop_v->str_val.empty()) {
+                throw GrammarCompileError("stop string must be non-empty");
+            }
+            req.stop_strings.push_back(stop_v->str_val);
+        } else if (stop_v->kind == JsonValue::Kind::Array) {
+            if (stop_v->arr_val.size() > 4) {
+                throw GrammarCompileError("stop array supports at most 4 sequences");
+            }
+            for (const auto& sitem : stop_v->arr_val) {
+                if (sitem.kind != JsonValue::Kind::String || sitem.str_val.empty()) {
+                    throw GrammarCompileError("stop array elements must be non-empty strings");
+                }
+                req.stop_strings.push_back(sitem.str_val);
+            }
+        } else {
+            throw GrammarCompileError("stop must be a string or an array of strings");
+        }
+    }
     if (const auto* rx = root.find("regex"); rx && rx->kind == JsonValue::Kind::String && !rx->str_val.empty()) {
         req.has_grammar = true;
+        req.has_response_format_constraint = true;
         req.grammar_cfg.regex_pattern = rx->str_val;
     }
-    if (const auto* rf = root.find("response_format")) {
+    if (const auto* rf = root.find("response_format"); rf && rf->kind != JsonValue::Kind::Null) {
         if (rf->kind != JsonValue::Kind::Object) {
             throw GrammarCompileError("response_format must be a JSON object");
         }
@@ -236,19 +349,40 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
                 throw GrammarCompileError("response_format.json_schema must be an object");
             }
             const auto* sch = jso->find("schema");
-            if (!sch) sch = jso;  // accept direct schema object if nested "schema" omitted
+            if (!sch) sch = jso;
             if (sch->kind != JsonValue::Kind::Object) {
                 throw GrammarCompileError("response_format.json_schema.schema must be an object");
             }
             req.has_grammar = true;
+            req.has_response_format_constraint = true;
             req.grammar_cfg.json_schema = grammar_detail::serialize_json_compact(*sch);
         } else if (rft->str_val == "json_object") {
             req.has_grammar = true;
+            req.has_response_format_constraint = true;
             req.grammar_cfg.json_schema = "{\"type\":\"object\"}";
         } else if (rft->str_val == "text") {
             // Unconstrained text mode
         } else {
             throw GrammarCompileError("Unsupported response_format.type: " + rft->str_val);
+        }
+    }
+    const auto* tools_v = root.find("tools");
+    const auto* tc_v = root.find("tool_choice");
+    if (tools_v && tools_v->kind != JsonValue::Kind::Null) {
+        grammar_detail::compile_openai_tools_config(
+            *tools_v, tc_v, req.has_response_format_constraint,
+            req.parallel_tool_calls, req.grammar_cfg, req.tool_defs);
+        if (req.grammar_cfg.tool_mode != ToolMode::None) {
+            req.has_grammar = true;
+        }
+    } else if (tc_v && tc_v->kind != JsonValue::Kind::Null) {
+        if (tc_v->kind == JsonValue::Kind::String && (tc_v->str_val == "none" || tc_v->str_val == "auto")) {
+            if (tc_v->str_val == "none") {
+                req.grammar_cfg.tool_mode = ToolMode::Forbid;
+                req.has_grammar = true;
+            }
+        } else {
+            throw GrammarCompileError("tool_choice requires a non-empty tools array");
         }
     }
     return req;
@@ -293,12 +427,14 @@ inline void run_openai_http_server(
 
     std::cerr << "[spherelut-server] Listening on http://" << cfg.host << ":" << cfg.port
               << " (model=" << cfg.model_id << ", backend=" << cfg.backend_name
-              << ", kv=" << cfg.kv_mode << ", head=" << cfg.head_mode << ")\n"
+              << ", kv=" << cfg.kv_mode << ", head=" << cfg.head_mode
+              << ", prefix_cache=" << (cfg.enable_prefix_cache ? "on" : "off") << ")\n"
               << "[spherelut-server] Endpoints: GET /health, GET /v1/models, POST /v1/completions, POST /v1/chat/completions\n"
               << std::flush;
 
     std::mutex eng_mu;
     uint64_t req_counter = 0;
+    PrefixKvCache server_prefix_cache;
 
     while (true) {
         sockaddr_in cli_addr{};
@@ -378,7 +514,8 @@ inline void run_openai_http_server(
                 js << "{\"status\":\"ok\",\"model\":\"" << http_detail::json_esc(cfg.model_id)
                    << "\",\"backend\":\"" << http_detail::json_esc(cfg.backend_name)
                    << "\",\"kv_mode\":\"" << http_detail::json_esc(cfg.kv_mode)
-                   << "\",\"head_mode\":\"" << http_detail::json_esc(cfg.head_mode) << "\"}";
+                   << "\",\"head_mode\":\"" << http_detail::json_esc(cfg.head_mode)
+                   << "\",\"prefix_cache\":" << (cfg.enable_prefix_cache ? "true" : "false") << "}";
                 http_detail::send_json_response(cli, 200, "OK", js.str());
                 close_socket(cli);
                 continue;
@@ -414,13 +551,30 @@ inline void run_openai_http_server(
                     continue;
                 }
 
-                std::string full_prompt = is_chat
-                    ? tokenizer.format_chatml(req.messages, true)
-                    : req.prompt;
+                std::string full_prompt;
+                if (is_chat) {
+                    full_prompt = !req.tool_defs.empty()
+                        ? tokenizer.format_chatml_with_tools(req.messages, req.tool_defs, true)
+                        : tokenizer.format_chatml(req.messages, true);
+                } else {
+                    full_prompt = req.prompt;
+                }
                 std::vector<int32_t> prompt_ids = tokenizer.encode(full_prompt, true);
                 if (prompt_ids.empty()) {
                     int32_t bos = (tokenizer.im_start_id() >= 0) ? tokenizer.im_start_id() : 0;
                     prompt_ids.push_back(bos);
+                }
+                const int max_ctx = cfg.draft_engine
+                    ? std::min(engine.max_context(), cfg.draft_engine->max_context())
+                    : engine.max_context();
+                if (static_cast<int>(prompt_ids.size()) >= max_ctx) {
+                    http_detail::send_json_response(
+                        cli, 400, "Bad Request",
+                        std::string("{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Prompt length (")
+                            + std::to_string(prompt_ids.size()) + ") exceeds max_context ("
+                            + std::to_string(max_ctx) + ")\"}}");
+                    close_socket(cli);
+                    continue;
                 }
 
                 std::lock_guard<std::mutex> lk(eng_mu);
@@ -429,17 +583,23 @@ inline void run_openai_http_server(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 std::string comp_id = (is_chat ? "chatcmpl-" : "cmpl-") + std::to_string(cid);
 
-                // Strictly isolate KV across requests!
-                engine.reset_kv();
-                if (cfg.draft_engine) cfg.draft_engine->reset_kv();
+                // Strictly isolate KV across requests unless opt-in --prefix-cache is enabled!
+                if (!cfg.enable_prefix_cache) {
+                    server_prefix_cache.clear();
+                    engine.reset_kv();
+                    if (cfg.draft_engine) cfg.draft_engine->reset_kv();
+                }
 
-                const bool use_v2_decoder = req.has_grammar || cfg.default_draft_k > 0 || cfg.draft_engine != nullptr;
+                const bool use_v2_decoder = req.has_grammar || !req.stop_strings.empty()
+                    || cfg.enable_prefix_cache || cfg.default_draft_k > 0 || cfg.draft_engine != nullptr;
 
                 if (use_v2_decoder) {
                     SpecDecodeConfig scfg;
                     scfg.draft_k = cfg.default_draft_k;
                     scfg.enable_jump_forward = cfg.enable_jump_forward;
                     scfg.ignore_eos = false;
+                    scfg.stop_strings = req.stop_strings;
+                    scfg.prefix_cache = cfg.enable_prefix_cache ? &server_prefix_cache : nullptr;
                     SpecGrammarDecoder decoder_v2(
                         engine, cfg.draft_engine, &tokenizer,
                         req.has_grammar ? &compiled_grammar : nullptr,
@@ -450,72 +610,186 @@ inline void run_openai_http_server(
 
                     if (req.stream) {
                         http_detail::send_sse_headers(cli);
-                        auto res = decoder_v2.generate(prompt_ids, req.max_tokens, [&](int32_t tid) {
-                            std::string delta = sdec.push(tid);
-                            if (!delta.empty()) {
-                                std::ostringstream ch;
-                                if (is_chat) {
-                                    ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
-                                       << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                       << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                       << http_detail::json_esc(delta) << "\"},\"finish_reason\":null}]}\n\n";
-                                } else {
-                                    ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
-                                       << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                       << "\",\"choices\":[{\"index\":0,\"text\":\""
-                                       << http_detail::json_esc(delta) << "\",\"finish_reason\":null}]}\n\n";
-                                }
-                                (void)http_detail::send_str(cli, ch.str());
-                            }
-                        });
-                        std::string rem = sdec.flush();
-                        if (!rem.empty()) {
+                        size_t max_stop_len = 0;
+                        for (const auto& s : req.stop_strings) max_stop_len = std::max(max_stop_len, s.size());
+                        const size_t stop_holdback = (max_stop_len > 0) ? (max_stop_len - 1) : 0;
+                        const bool auto_tools = req.has_grammar && (req.grammar_cfg.tool_mode == ToolMode::Auto);
+                        const bool has_any_tools = req.has_grammar
+                            && (req.grammar_cfg.tool_mode == ToolMode::Auto
+                                || req.grammar_cfg.tool_mode == ToolMode::Required
+                                || req.grammar_cfg.tool_mode == ToolMode::Named);
+                        const bool immediate_tools = req.has_grammar
+                            && (req.grammar_cfg.tool_mode == ToolMode::Required || req.grammar_cfg.tool_mode == ToolMode::Named)
+                            && !req.grammar_cfg.crane;
+                        const size_t trigger_holdback = (auto_tools || (req.grammar_cfg.crane && has_any_tools)) ? 10u : 0u;
+                        const size_t holdback = std::max(stop_holdback, trigger_holdback);
+
+                        std::string pending_buf;
+                        size_t streamed_bytes = 0;
+                        bool suppress_content_stream = immediate_tools;
+                        bool saw_close_think = !req.grammar_cfg.crane;
+                        int streamed_tool_idx = 0;
+
+                        auto emit_sse_content = [&](std::string_view piece) {
+                            if (piece.empty()) return;
                             std::ostringstream ch;
                             if (is_chat) {
                                 ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
                                    << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
                                    << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                   << http_detail::json_esc(rem) << "\"},\"finish_reason\":null}]}\n\n";
+                                   << http_detail::json_esc(piece) << "\"},\"finish_reason\":null}]}\n\n";
                             } else {
                                 ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
                                    << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
                                    << "\",\"choices\":[{\"index\":0,\"text\":\""
-                                   << http_detail::json_esc(rem) << "\",\"finish_reason\":null}]}\n\n";
+                                   << http_detail::json_esc(piece) << "\",\"finish_reason\":null}]}\n\n";
                             }
-                            (void)http_detail::send_str(cli, ch.str());
+                            if (!http_detail::send_str(cli, ch.str())) {
+                                throw http_detail::SseDisconnect{};
+                            }
+                            streamed_bytes += piece.size();
+                        };
+
+                        try {
+                            auto res = decoder_v2.generate(
+                                prompt_ids,
+                                req.max_tokens,
+                                [&](int32_t tid) {
+                                    if (suppress_content_stream) return;
+                                    if (req.has_grammar && req.grammar_cfg.tool_mode == ToolMode::Auto
+                                        && tokenizer.tool_call_open_id() >= 0 && tid == tokenizer.tool_call_open_id()
+                                        && saw_close_think) {
+                                        if (!pending_buf.empty()) {
+                                            emit_sse_content(pending_buf);
+                                            pending_buf.clear();
+                                        }
+                                        suppress_content_stream = true;
+                                        return;
+                                    }
+                                    std::string delta = sdec.push(tid);
+                                    if (delta.empty()) return;
+                                    pending_buf += delta;
+                                    if (!saw_close_think) {
+                                        size_t ct = pending_buf.find("</think>");
+                                        if (ct != std::string::npos) {
+                                            saw_close_think = true;
+                                            emit_sse_content(std::string_view(pending_buf).substr(0, ct + 8));
+                                            pending_buf.erase(0, ct + 8);
+                                            if (req.grammar_cfg.tool_mode == ToolMode::Required
+                                                || req.grammar_cfg.tool_mode == ToolMode::Named) {
+                                                pending_buf.clear();
+                                                suppress_content_stream = true;
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    if (auto_tools && saw_close_think) {
+                                        size_t tc = pending_buf.find("<tool_call>");
+                                        if (tc != std::string::npos) {
+                                            if (tc > 0) emit_sse_content(std::string_view(pending_buf).substr(0, tc));
+                                            pending_buf.clear();
+                                            suppress_content_stream = true;
+                                            return;
+                                        }
+                                    }
+                                    if (pending_buf.size() > holdback) {
+                                        size_t safe_n = utf8_safe_prefix_len(pending_buf, pending_buf.size() - holdback);
+                                        if (safe_n > 0) {
+                                            emit_sse_content(std::string_view(pending_buf).substr(0, safe_n));
+                                            pending_buf.erase(0, safe_n);
+                                        }
+                                    }
+                                },
+                                [&](const std::string& tool_json) {
+                                    if (!suppress_content_stream && !pending_buf.empty()) {
+                                        std::string pre = http_detail::strip_emitted_tool_call_suffix(
+                                            pending_buf, req.grammar_cfg.crane && !saw_close_think);
+                                        if (!pre.empty()) emit_sse_content(pre);
+                                        pending_buf.clear();
+                                    }
+                                    suppress_content_stream = true;
+                                    auto [fn_name, fn_args] = http_detail::parse_tool_call_name_and_args(tool_json);
+                                    std::string call_id = "call_" + std::to_string(cid) + "_" + std::to_string(streamed_tool_idx);
+                                    std::ostringstream ch;
+                                    ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                       << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                                       << "\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":"
+                                       << streamed_tool_idx << ",\"id\":\"" << call_id
+                                       << "\",\"type\":\"function\",\"function\":{\"name\":\""
+                                       << http_detail::json_esc(fn_name) << "\",\"arguments\":\""
+                                       << http_detail::json_esc(fn_args) << "\"}}]},\"finish_reason\":null}]}\n\n";
+                                    ++streamed_tool_idx;
+                                    if (!http_detail::send_str(cli, ch.str())) {
+                                        throw http_detail::SseDisconnect{};
+                                    }
+                                });
+
+                            if (!suppress_content_stream && res.decoded_text.size() > streamed_bytes) {
+                                emit_sse_content(std::string_view(res.decoded_text).substr(streamed_bytes));
+                            }
+
+                            std::string finish_reason = "length";
+                            if (res.truncated_mid_tool_call) finish_reason = "length";
+                            else if (!res.completed_tool_jsons.empty()) finish_reason = "tool_calls";
+                            else if (res.stats.hit_eos || res.stats.hit_stop) finish_reason = "stop";
+
+                            std::ostringstream done;
+                            if (is_chat) {
+                                done << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                     << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                                     << "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"" << finish_reason << "\"}]}\n\n"
+                                     << "data: [DONE]\n\n";
+                            } else {
+                                done << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
+                                     << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                                     << "\",\"choices\":[{\"index\":0,\"text\":\"\",\"finish_reason\":\"" << finish_reason << "\"}]}\n\n"
+                                     << "data: [DONE]\n\n";
+                            }
+                            (void)http_detail::send_str(cli, done.str());
+                        } catch (const http_detail::SseDisconnect&) {
+                            // PrefixAbortGuard already cleared server_prefix_cache and reset target/draft KV!
                         }
-                        std::string finish_reason = res.stats.hit_eos ? "stop" : "length";
-                        std::ostringstream done;
-                        if (is_chat) {
-                            done << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
-                                 << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                 << "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"" << finish_reason << "\"}]}\n\n"
-                                 << "data: [DONE]\n\n";
-                        } else {
-                            done << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
-                                 << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                 << "\",\"choices\":[{\"index\":0,\"text\":\"\",\"finish_reason\":\"" << finish_reason << "\"}]}\n\n"
-                                 << "data: [DONE]\n\n";
-                        }
-                        (void)http_detail::send_str(cli, done.str());
                     } else {
-                        std::string out_text;
-                        auto res = decoder_v2.generate(prompt_ids, req.max_tokens, [&](int32_t tid) {
-                            out_text += sdec.push(tid);
-                        });
-                        out_text += sdec.flush();
+                        auto res = decoder_v2.generate(prompt_ids, req.max_tokens);
                         double total_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - t0).count();
-                        std::string finish_reason = res.stats.hit_eos ? "stop" : "length";
                         int generated_n = res.stats.tokens_generated;
+
+                        std::string finish_reason = "length";
+                        if (res.truncated_mid_tool_call) finish_reason = "length";
+                        else if (!res.completed_tool_jsons.empty()) finish_reason = "tool_calls";
+                        else if (res.stats.hit_eos || res.stats.hit_stop) finish_reason = "stop";
 
                         std::ostringstream js;
                         js << std::fixed << std::setprecision(2);
                         if (is_chat) {
+                            const bool emit_tool_calls = !res.completed_tool_jsons.empty() && !res.truncated_mid_tool_call;
+                            std::string msg_content = emit_tool_calls
+                                ? http_detail::strip_emitted_tool_call_suffix(res.decoded_text, req.grammar_cfg.crane)
+                                : res.decoded_text;
+
                             js << "{\"id\":\"" << comp_id << "\",\"object\":\"chat.completion\",\"created\":" << created
                                << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","
-                               << "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
-                               << http_detail::json_esc(out_text) << "\"},\"finish_reason\":\"" << finish_reason << "\"}],"
+                               << "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":";
+                            if (emit_tool_calls && msg_content.empty()) {
+                                js << "null";
+                            } else {
+                                js << "\"" << http_detail::json_esc(msg_content) << "\"";
+                            }
+                            if (emit_tool_calls) {
+                                js << ",\"tool_calls\":[";
+                                for (size_t ti = 0; ti < res.completed_tool_jsons.size(); ++ti) {
+                                    if (ti > 0) js << ",";
+                                    auto [fn_name, fn_args] = http_detail::parse_tool_call_name_and_args(
+                                        res.completed_tool_jsons[ti]);
+                                    js << "{\"id\":\"call_" << cid << "_" << ti
+                                       << "\",\"type\":\"function\",\"function\":{\"name\":\""
+                                       << http_detail::json_esc(fn_name) << "\",\"arguments\":\""
+                                       << http_detail::json_esc(fn_args) << "\"}}";
+                                }
+                                js << "]";
+                            }
+                            js << "},\"finish_reason\":\"" << finish_reason << "\"}],"
                                << "\"usage\":{\"prompt_tokens\":" << prompt_ids.size()
                                << ",\"completion_tokens\":" << generated_n
                                << ",\"total_tokens\":" << (prompt_ids.size() + generated_n) << "},"
@@ -525,12 +799,14 @@ inline void run_openai_http_server(
                                << ",\"forced_jumped\":" << res.stats.forced_tokens_jumped
                                << ",\"draft_accepted\":" << res.stats.draft_tokens_accepted
                                << ",\"draft_proposed\":" << res.stats.draft_tokens_proposed
+                               << ",\"kv_prefix_reused_tokens\":" << res.stats.kv_prefix_reused_tokens
+                               << ",\"tool_calls_emitted\":" << res.stats.tool_calls_emitted
                                << ",\"crane_forced_cutoff\":" << (res.stats.crane_forced_cutoff ? "true" : "false")
                                << "}}";
                         } else {
                             js << "{\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":" << created
                                << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","
-                               << "\"choices\":[{\"index\":0,\"text\":\"" << http_detail::json_esc(out_text)
+                               << "\"choices\":[{\"index\":0,\"text\":\"" << http_detail::json_esc(res.decoded_text)
                                << "\",\"finish_reason\":\"" << finish_reason << "\"}],"
                                << "\"usage\":{\"prompt_tokens\":" << prompt_ids.size()
                                << ",\"completion_tokens\":" << generated_n
@@ -540,7 +816,8 @@ inline void run_openai_http_server(
                                << ",\"decode_ms\":" << res.stats.decode_ms
                                << ",\"forced_jumped\":" << res.stats.forced_tokens_jumped
                                << ",\"draft_accepted\":" << res.stats.draft_tokens_accepted
-                               << ",\"draft_proposed\":" << res.stats.draft_tokens_proposed << "}}";
+                               << ",\"draft_proposed\":" << res.stats.draft_tokens_proposed
+                               << ",\"kv_prefix_reused_tokens\":" << res.stats.kv_prefix_reused_tokens << "}}";
                         }
                         http_detail::send_json_response(cli, 200, "OK", js.str());
                     }
@@ -663,7 +940,7 @@ inline void run_openai_http_server(
                            << "\"usage\":{\"prompt_tokens\":" << prompt_ids.size()
                            << ",\"completion_tokens\":" << generated_n
                            << ",\"total_tokens\":" << (prompt_ids.size() + generated_n) << "},"
-                           << "\"timings\":{\"total_ms\":" << total_ms << "}}";
+                           << "\"timings\":{\"total_ms\":" << total_ms << ",\"kv_prefix_reused_tokens\":0}}";
                     } else {
                         js << "{\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":" << created
                            << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","
@@ -672,7 +949,7 @@ inline void run_openai_http_server(
                            << "\"usage\":{\"prompt_tokens\":" << prompt_ids.size()
                            << ",\"completion_tokens\":" << generated_n
                            << ",\"total_tokens\":" << (prompt_ids.size() + generated_n) << "},"
-                           << "\"timings\":{\"total_ms\":" << total_ms << "}}";
+                           << "\"timings\":{\"total_ms\":" << total_ms << ",\"kv_prefix_reused_tokens\":0}}";
                     }
                     http_detail::send_json_response(cli, 200, "OK", js.str());
                 }

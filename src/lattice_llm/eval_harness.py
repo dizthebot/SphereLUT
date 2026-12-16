@@ -393,6 +393,35 @@ def load_zero_shot_items(
                     }
                 )
 
+    elif task == "arc_challenge":
+        ds = load_dataset("allenai/ai2_arc", "ARC-Challenge", split="test")
+        for row in ds:
+            q = str(row["question"]).strip()
+            labels = list(row["choices"]["label"])
+            texts = list(row["choices"]["text"])
+            ans = str(row["answerKey"]).strip()
+            if ans in labels:
+                items.append(
+                    {
+                        "context": f"Question: {q}\nAnswer:",
+                        "choices": [" " + str(t).strip() for t in texts],
+                        "label": labels.index(ans),
+                    }
+                )
+
+    elif task == "winogrande":
+        ds_wg = load_dataset("allenai/winogrande", "winogrande_xl", split="validation")
+        for row in ds_wg:
+            sent = str(row["sentence"])
+            if "_" not in sent:
+                continue
+            pre, post = sent.split("_", 1)
+            c0 = str(row["option1"]) + post
+            c1 = str(row["option2"]) + post
+            lbl = int(row["answer"]) - 1
+            if lbl in (0, 1):
+                items.append({"context": pre, "choices": [c0, c1], "label": lbl})
+
     elif task == "hellaswag":
         ds = load_dataset("Rowan/hellaswag", split="validation")
         for row in ds:

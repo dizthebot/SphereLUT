@@ -16,11 +16,40 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace slm {
+
+// Zero-VRAM single-slot LCP prefix KV cache state (shared by --chat and opt-in --serve --prefix-cache)
+struct PrefixKvCache {
+    std::vector<int32_t> cached_tokens;
+    void clear() { cached_tokens.clear(); }
+};
+
+// Step backwards from `max_bytes` to the nearest valid UTF-8 codepoint boundary so streaming
+// holdback buffers never split a multi-byte UTF-8 character across SSE / stdout chunks.
+inline size_t utf8_safe_prefix_len(std::string_view s, size_t max_bytes) {
+    if (max_bytes >= s.size()) return s.size();
+    size_t n = max_bytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0u) == 0x80u) {
+        --n;
+    }
+    return n;
+}
+
+inline int32_t longest_common_prefix_len(
+    const std::vector<int32_t>& a,
+    const std::vector<int32_t>& b
+) {
+    const size_t n = std::min(a.size(), b.size());
+    size_t i = 0;
+    while (i < n && a[i] == b[i]) ++i;
+    return static_cast<int32_t>(i);
+}
 
 struct SpecDecodeConfig {
     int draft_k = 0;                       // 0 = non-speculative (grammar/Jump-Forward still works!)
@@ -30,6 +59,10 @@ struct SpecDecodeConfig {
     bool ignore_eos = false;
     bool keep_kv_synced_on_exit = false;
     int32_t active_vocab_limit = 0;        // 0 = use tokenizer.vocab_size() if loaded else engine.vocab_size()
+
+    // SphereLUT v2.1 stop sequences & zero-VRAM LCP prefix KV cache
+    std::vector<std::string> stop_strings;
+    PrefixKvCache* prefix_cache = nullptr;
 
     // Negative-control fault injection switches (MUST remain 0 / false outside negative tests!)
     int debug_rollback_offset = 0;
@@ -50,8 +83,11 @@ struct SpecDecodeStats {
     int immediate_prefill_events = 0;
     int fused_fd_events = 0;
     int crane_think_tokens = 0;
+    int tool_calls_emitted = 0;
+    int32_t kv_prefix_reused_tokens = 0;
     bool crane_forced_cutoff = false;
     bool hit_eos = false;
+    bool hit_stop = false;
 
     double prefill_ms = 0.0;
     double decode_ms = 0.0;
@@ -72,6 +108,9 @@ struct SpecDecodeStats {
 
 struct SpecDecodeResult {
     std::vector<int32_t> generated_ids;
+    std::string decoded_text;
+    std::vector<std::string> completed_tool_jsons;
+    bool truncated_mid_tool_call = false;
     SpecDecodeStats stats;
 };
 
@@ -136,34 +175,179 @@ public:
     SpecDecodeResult generate(
         const std::vector<int32_t>& prompt_ids,
         int max_new_tokens,
-        const std::function<void(int32_t)>& on_token = nullptr
+        const std::function<void(int32_t)>& on_token = nullptr,
+        const std::function<void(const std::string&)>& on_completed_tool = nullptr
     ) {
         SpecDecodeResult res;
-        if (prompt_ids.empty()) throw std::runtime_error("Empty prompt_ids in SpecGrammarDecoder");
+        if (prompt_ids.empty()) throw GrammarCompileError("Empty prompt_ids in SpecGrammarDecoder");
         if (max_new_tokens <= 0) return res;
 
         const bool is_greedy = (sampler_.params().temperature <= 0.0f);
         const bool spec_active = (cfg_.draft_k > 0) && (draft_ != nullptr || target_.draft_stages() > 0);
         const int max_ctx = draft_ ? std::min(target_.max_context(), draft_->max_context()) : target_.max_context();
+        if (static_cast<int>(prompt_ids.size()) >= max_ctx) {
+            throw GrammarCompileError(
+                "Prompt length (" + std::to_string(prompt_ids.size())
+                + ") exceeds max_context (" + std::to_string(max_ctx) + ")");
+        }
+        const int effective_max_new = std::min(max_new_tokens, max_ctx - static_cast<int>(prompt_ids.size()));
+        if (effective_max_new <= 0) return res;
 
-        target_.reset_kv();
-        if (draft_) draft_->reset_kv();
+        // Zero-VRAM single-slot LCP prefix KV cache with pre-mutation truncation & RAII abort guard
+        struct PrefixAbortGuard {
+            PrefixKvCache* cache = nullptr;
+            InferenceEngine* target = nullptr;
+            InferenceEngine* draft = nullptr;
+            bool committed = false;
+            ~PrefixAbortGuard() {
+                if (cache && !committed) {
+                    cache->clear();
+                    if (target) target->reset_kv();
+                    if (draft) draft->reset_kv();
+                }
+            }
+        } prefix_guard{cfg_.prefix_cache, &target_, draft_, false};
+
+        int32_t common_prefix = 0;
+        if (cfg_.prefix_cache != nullptr) {
+            int32_t sync_pos = target_.current_pos();
+            if (draft_) sync_pos = std::min(sync_pos, draft_->current_pos());
+            sync_pos = std::min(sync_pos, static_cast<int32_t>(cfg_.prefix_cache->cached_tokens.size()));
+            int32_t lcp = longest_common_prefix_len(cfg_.prefix_cache->cached_tokens, prompt_ids);
+            int32_t max_reuse = std::max<int32_t>(0, static_cast<int32_t>(prompt_ids.size()) - 1);
+            common_prefix = std::min({lcp, sync_pos, max_reuse});
+            // Pre-mutation truncation guarantees aborted requests never leave stale prefix tokens
+            cfg_.prefix_cache->cached_tokens.resize(static_cast<size_t>(common_prefix));
+            if (common_prefix == 0) {
+                target_.reset_kv();
+                if (draft_) draft_->reset_kv();
+            } else {
+                target_.rollback_kv(common_prefix);
+                if (draft_) draft_->rollback_kv(common_prefix);
+            }
+            res.stats.kv_prefix_reused_tokens = common_prefix;
+        } else {
+            target_.reset_kv();
+            if (draft_) draft_->reset_kv();
+        }
+        std::vector<int32_t> prefill_slice(prompt_ids.begin() + common_prefix, prompt_ids.end());
 
         GrammarState gstate;
         if (grammar_) gstate = grammar_->initial_state();
+        size_t notified_tools_count = 0;
 
         std::vector<int32_t> history = prompt_ids;
-        res.generated_ids.reserve(static_cast<size_t>(max_new_tokens));
+        res.generated_ids.reserve(static_cast<size_t>(effective_max_new));
 
-        auto emit_token = [&](int32_t tid) {
+        std::unique_ptr<BpeTokenizer::StreamDecoder> text_sdec;
+        if (tok_ && tok_->is_loaded()) {
+            text_sdec = std::make_unique<BpeTokenizer::StreamDecoder>(*tok_, true);
+        }
+        std::string emitted_text;
+        size_t max_stop_len = 0;
+        for (const auto& s : cfg_.stop_strings) max_stop_len = std::max(max_stop_len, s.size());
+        bool stop_triggered = false;
+
+        auto notify_new_tools = [&](const GrammarState& st) {
+            while (notified_tools_count < st.completed_tool_jsons.size()) {
+                if (on_completed_tool) on_completed_tool(st.completed_tool_jsons[notified_tools_count]);
+                ++notified_tools_count;
+            }
+        };
+
+        auto emit_token = [&](int32_t tid, CranePhase phase_before) -> bool {
             res.generated_ids.push_back(tid);
             history.push_back(tid);
+            std::string piece;
+            if (text_sdec) {
+                piece = text_sdec->push(tid);
+                emitted_text += piece;
+            }
+            const bool suppress_stop = (grammar_ != nullptr)
+                && (phase_before == CranePhase::InToolCall || phase_before == CranePhase::InjectingTokens);
+            if (!suppress_stop && !cfg_.stop_strings.empty() && !emitted_text.empty()) {
+                size_t scan_start = (emitted_text.size() > max_stop_len + piece.size())
+                    ? (emitted_text.size() - max_stop_len - piece.size())
+                    : 0;
+                size_t earliest = std::string::npos;
+                for (const auto& st : cfg_.stop_strings) {
+                    if (st.empty()) continue;
+                    size_t p = emitted_text.find(st, scan_start);
+                    if (p != std::string::npos && (earliest == std::string::npos || p < earliest)) {
+                        earliest = p;
+                    }
+                }
+                if (earliest != std::string::npos) {
+                    emitted_text.resize(earliest);
+                    res.stats.hit_stop = true;
+                    stop_triggered = true;
+                    return true;
+                }
+            }
             if (on_token) on_token(tid);
+            return false;
+        };
+
+        auto finalize_result = [&](int32_t& pending_catchup_ref) {
+            if (draft_ && pending_catchup_ref >= 0 && draft_->current_pos() < max_ctx) {
+                draft_->prefill_tokens_only({pending_catchup_ref});
+                pending_catchup_ref = -1;
+            }
+            if (text_sdec && !stop_triggered) {
+                emitted_text += text_sdec->flush();
+                if (!cfg_.stop_strings.empty() && !emitted_text.empty()) {
+                    const bool suppress_stop = (grammar_ != nullptr)
+                        && (gstate.phase == CranePhase::InToolCall || gstate.phase == CranePhase::InjectingTokens);
+                    if (!suppress_stop) {
+                        size_t earliest = std::string::npos;
+                        for (const auto& st : cfg_.stop_strings) {
+                            if (st.empty()) continue;
+                            size_t p = emitted_text.find(st);
+                            if (p != std::string::npos && (earliest == std::string::npos || p < earliest)) {
+                                earliest = p;
+                            }
+                        }
+                        if (earliest != std::string::npos) {
+                            emitted_text.resize(earliest);
+                            res.stats.hit_stop = true;
+                        }
+                    }
+                }
+            }
+            res.decoded_text = emitted_text;
+            if (grammar_) {
+                notify_new_tools(gstate);
+                res.completed_tool_jsons = gstate.completed_tool_jsons;
+                res.stats.tool_calls_emitted = gstate.tool_calls_emitted;
+                res.truncated_mid_tool_call =
+                    (gstate.phase == CranePhase::InToolCall)
+                    || (gstate.phase == CranePhase::InjectingTokens
+                        && gstate.post_inject_phase == CranePhase::AfterToolCall);
+            }
+            if (cfg_.prefix_cache != nullptr) {
+                int32_t end_sync = target_.current_pos();
+                if (draft_) end_sync = std::min(end_sync, draft_->current_pos());
+                end_sync = std::min(end_sync, static_cast<int32_t>(history.size()));
+                if (end_sync < 0) end_sync = 0;
+                target_.rollback_kv(end_sync);
+                if (draft_) draft_->rollback_kv(end_sync);
+                cfg_.prefix_cache->cached_tokens.assign(
+                    history.begin(), history.begin() + static_cast<size_t>(end_sync));
+                prefix_guard.committed = true;
+            }
+            res.stats.tokens_generated = static_cast<int>(res.generated_ids.size());
         };
 
         auto is_eos = [&](int32_t tid) -> bool {
             if (cfg_.ignore_eos) return false;
             return tok_ && tok_->is_loaded() && tok_->is_eos(tid);
+        };
+
+        auto build_forbid_vec = [&](const CompiledGrammar::MaskQuery& mq, std::vector<int32_t>& out) -> const std::vector<int32_t>* {
+            out.clear();
+            if (mq.forbid_eos) out.insert(out.end(), eos_ids_.begin(), eos_ids_.end());
+            if (!mq.forbidden_ids.empty()) out.insert(out.end(), mq.forbidden_ids.begin(), mq.forbidden_ids.end());
+            return out.empty() ? nullptr : &out;
         };
 
         // Helper: query grammar mask with timing
@@ -173,6 +357,7 @@ public:
                 mq.forbid_eos = false;
                 mq.wide_greedy_hint = false;
                 mq.allowed.clear();
+                mq.forbidden_ids.clear();
                 return;
             }
             auto tg0 = std::chrono::steady_clock::now();
@@ -194,7 +379,8 @@ public:
             SparseDist* out_dist,
             bool apply_ratio_mismatch_bug = false
         ) -> int32_t {
-            const std::vector<int32_t>* forbid = mq.forbid_eos ? &eos_ids_ : nullptr;
+            std::vector<int32_t> forbid_buf;
+            const std::vector<int32_t>* forbid = build_forbid_vec(mq, forbid_buf);
             if (is_greedy && mq.wide_greedy_hint && grammar_) {
                 std::vector<float> work = logits;
                 if (cand_ids.empty()) {
@@ -263,30 +449,31 @@ public:
         };
 
         // --------------------------------------------------------------------
-        // Step 0: Prefill prompt & produce initial `last_committed` token
+        // Step 0: Prefill prompt suffix (after LCP rollback) & produce initial `last_committed`
         // --------------------------------------------------------------------
+        int32_t pending_draft_catchup = -1;
         auto t_pref0 = std::chrono::steady_clock::now();
         CompiledGrammar::MaskQuery mq0;
         query_mask(gstate, mq0);
         if (!mq0.unconstrained && !mq0.wide_greedy_hint && mq0.allowed.empty()) {
             res.stats.prefill_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t_pref0).count();
+            finalize_result(pending_draft_catchup);
             return res;
         }
 
         int32_t last_committed = -1;
         if (grammar_ && cfg_.enable_jump_forward && !mq0.unconstrained && !mq0.wide_greedy_hint && mq0.allowed.size() == 1) {
             // Forced root token -> skip prefill lm_head completely!
-            target_.prefill_tokens_only(prompt_ids);
-            if (draft_) draft_->prefill_tokens_only(prompt_ids);
+            target_.prefill_tokens_only(prefill_slice);
+            if (draft_) draft_->prefill_tokens_only(prefill_slice);
             res.stats.target_forward_passes += 1;
             last_committed = mq0.allowed[0];
             res.stats.forced_tokens_jumped += 1;
         } else {
-            // Prefill ALL prompt tokens identically to Jump-Forward path (avoids crossing BT=32 WMMA threshold!),
-            // then evaluate target lm_head ONLY at last prompt token under M(s_0).
+            // Prefill prompt suffix identically to Jump-Forward path, then evaluate target lm_head under M(s_0).
             std::vector<float> h_prompt_last;
-            target_.prefill_tokens_only(prompt_ids, &h_prompt_last);
+            target_.prefill_tokens_only(prefill_slice, &h_prompt_last);
             const std::vector<int32_t>* m0_ptr = (!mq0.unconstrained && !mq0.wide_greedy_hint) ? &mq0.allowed : nullptr;
             std::vector<int32_t> c0;
             std::vector<float> l0;
@@ -298,7 +485,7 @@ public:
             if (used_sp) res.stats.sparse_lm_head_calls += 1;
             else res.stats.full_lm_head_calls += 1;
             if (used_fb) res.stats.mips_fallback_calls += 1;
-            if (draft_) draft_->prefill_tokens_only(prompt_ids);
+            if (draft_) draft_->prefill_tokens_only(prefill_slice);
 
             last_committed = select_from_logits(
                 gstate, mq0, l0, c0, history, h_prompt_last.data(), target_, nullptr, false);
@@ -308,14 +495,19 @@ public:
 
         if (last_committed < 0 || is_eos(last_committed)) {
             if (last_committed >= 0 && is_eos(last_committed)) res.stats.hit_eos = true;
+            finalize_result(pending_draft_catchup);
             return res;
         }
         if (grammar_ && gstate.phase == CranePhase::Thinking) res.stats.crane_think_tokens += 1;
-        emit_token(last_committed);
+        CranePhase ph0 = gstate.phase;
+        if (emit_token(last_committed, ph0)) {
+            finalize_result(pending_draft_catchup);
+            return res;
+        }
         if (grammar_) {
-            CranePhase prev_ph = gstate.phase;
             gstate = grammar_->step(gstate, last_committed);
-            if (prev_ph == CranePhase::Thinking && gstate.phase == CranePhase::InjectingCloseThink) {
+            notify_new_tools(gstate);
+            if (ph0 == CranePhase::Thinking && gstate.phase == CranePhase::InjectingTokens && gstate.is_crane_cutoff_inject) {
                 res.stats.crane_forced_cutoff = true;
             }
         }
@@ -327,9 +519,8 @@ public:
         std::vector<float> h_draft;
         std::vector<int32_t> d_cand_ids;
         std::vector<float> d_logits;
-        int32_t pending_draft_catchup = -1;
 
-        while (static_cast<int>(res.generated_ids.size()) < max_new_tokens) {
+        while (static_cast<int>(res.generated_ids.size()) < effective_max_new) {
             const int32_t pos_start = target_.current_pos();
             if (pos_start >= max_ctx - 1) break;
 
@@ -339,13 +530,15 @@ public:
 
             // 1. Zero-Draft Jump-Forward Phase (|M(s)| == 1)
             std::vector<int32_t> forced_F;
+            std::vector<CranePhase> forced_phases;
+            std::vector<GrammarState> forced_post_states;
             GrammarState s_L = gstate;
             CompiledGrammar::MaskQuery mq_L = mq_cur;
             bool forced_hit_terminal = false;
             bool forced_hit_eos = false;
 
             if (grammar_ && cfg_.enable_jump_forward) {
-                const int rem_budget = max_new_tokens - static_cast<int>(res.generated_ids.size());
+                const int rem_budget = effective_max_new - static_cast<int>(res.generated_ids.size());
                 const int L_max = std::min({32, max_ctx - pos_start - 1, rem_budget});
                 while (static_cast<int>(forced_F.size()) < L_max
                        && !mq_L.unconstrained && !mq_L.wide_greedy_hint && mq_L.allowed.size() == 1) {
@@ -355,8 +548,10 @@ public:
                         forced_hit_terminal = true;
                         break;
                     }
+                    forced_phases.push_back(s_L.phase);
                     forced_F.push_back(ft);
                     s_L = grammar_->step(s_L, ft);
+                    forced_post_states.push_back(s_L);
                     query_mask(s_L, mq_L);
                     if (!mq_L.unconstrained && !mq_L.wide_greedy_hint && mq_L.allowed.empty()) {
                         forced_hit_terminal = true;
@@ -369,10 +564,17 @@ public:
             res.stats.forced_tokens_jumped += L;
 
             // Terminal Check after Jump-Forward F
-            if (forced_hit_terminal || static_cast<int>(res.generated_ids.size()) + L >= max_new_tokens) {
-                for (int32_t ft : forced_F) emit_token(ft);
-                if (forced_hit_eos) res.stats.hit_eos = true;
-                if (cfg_.keep_kv_synced_on_exit && pos_start + L + 1 <= max_ctx) {
+            if (forced_hit_terminal || static_cast<int>(res.generated_ids.size()) + L >= effective_max_new) {
+                for (int fi = 0; fi < L; ++fi) {
+                    if (emit_token(forced_F[static_cast<size_t>(fi)], forced_phases[static_cast<size_t>(fi)])) {
+                        break;
+                    }
+                    gstate = forced_post_states[static_cast<size_t>(fi)];
+                    notify_new_tools(gstate);
+                }
+                if (forced_hit_eos && !stop_triggered) res.stats.hit_eos = true;
+                if ((cfg_.keep_kv_synced_on_exit || cfg_.prefix_cache != nullptr)
+                    && !stop_triggered && pos_start + L + 1 <= max_ctx) {
                     std::vector<int32_t> flush_batch;
                     flush_batch.reserve(static_cast<size_t>(L + 1));
                     flush_batch.push_back(last_committed);
@@ -395,7 +597,7 @@ public:
             }
 
             // 2. Mode Split: Immediate-Prefill F (Case A) vs Fused F + D (Case B)
-            const int rem_after_F = max_new_tokens - static_cast<int>(res.generated_ids.size()) - L;
+            const int rem_after_F = effective_max_new - static_cast<int>(res.generated_ids.size()) - L;
             int K_cap = spec_active
                 ? std::min({cfg_.draft_k, max_ctx - pos_start - L - 1, rem_after_F - 1})
                 : 0;
@@ -412,7 +614,14 @@ public:
                 batch.push_back(last_committed);
                 batch.insert(batch.end(), forced_F.begin(), forced_F.end());
 
-                for (int32_t ft : forced_F) emit_token(ft);
+                for (int fi = 0; fi < L; ++fi) {
+                    if (emit_token(forced_F[static_cast<size_t>(fi)], forced_phases[static_cast<size_t>(fi)])) {
+                        break;
+                    }
+                    gstate = forced_post_states[static_cast<size_t>(fi)];
+                    notify_new_tools(gstate);
+                }
+                if (stop_triggered) break;
 
                 auto tv0 = std::chrono::steady_clock::now();
                 std::vector<std::vector<float>> v_logits;
@@ -434,7 +643,8 @@ public:
                 need.back() = 1;
                 std::vector<const std::vector<int32_t>*> masks(tail.size(), nullptr);
                 if (cfg_.enable_sparse_lm_head && !mq_L.unconstrained && !mq_L.wide_greedy_hint) masks.back() = &mq_L.allowed;
-                const bool fast_gpu_greedy_a = is_greedy && !mq_L.forbid_eos && !mq_L.wide_greedy_hint && mq_L.unconstrained
+                const bool fast_gpu_greedy_a = is_greedy && !mq_L.forbid_eos && mq_L.forbidden_ids.empty()
+                    && !mq_L.wide_greedy_hint && mq_L.unconstrained
                     && std::fabs(sampler_.params().repeat_penalty - 1.0f) < 1e-6f;
                 std::vector<int32_t> v_greedy_a;
                 target_.verify_batch_logits(
@@ -491,12 +701,13 @@ public:
                     break;
                 }
                 if (grammar_ && s_L.phase == CranePhase::Thinking) res.stats.crane_think_tokens += 1;
-                emit_token(t0);
+                CranePhase prev_ph_a = s_L.phase;
+                if (emit_token(t0, prev_ph_a)) break;
                 last_committed = t0;
                 if (grammar_) {
-                    CranePhase prev_ph = s_L.phase;
                     gstate = grammar_->step(s_L, t0);
-                    if (prev_ph == CranePhase::Thinking && gstate.phase == CranePhase::InjectingCloseThink) {
+                    notify_new_tools(gstate);
+                    if (prev_ph_a == CranePhase::Thinking && gstate.phase == CranePhase::InjectingTokens && gstate.is_crane_cutoff_inject) {
                         res.stats.crane_forced_cutoff = true;
                     }
                 }
@@ -539,7 +750,8 @@ public:
                         h_draft_gpu_only = true;
                         if (g_tok >= 0) {
                             bool legal = mq_L.unconstrained
-                                ? (!mq_L.forbid_eos || !is_eos(g_tok))
+                                ? ((!mq_L.forbid_eos || !is_eos(g_tok))
+                                   && (mq_L.forbidden_ids.empty() || (grammar_ != nullptr && grammar_->is_token_allowed_fast(s_L, g_tok))))
                                 : (grammar_ != nullptr && grammar_->is_token_allowed_fast(s_L, g_tok));
                             if (legal) prefetched_j0_tok = g_tok;
                         }
@@ -602,7 +814,8 @@ public:
                             h_draft_ready = true;
                             h_draft_gpu_only = true;
                             bool legal = mq_j.unconstrained
-                                ? (!mq_j.forbid_eos || !is_eos(g_tok))
+                                ? ((!mq_j.forbid_eos || !is_eos(g_tok))
+                                   && (mq_j.forbidden_ids.empty() || (grammar_ != nullptr && grammar_->is_token_allowed_fast(s_j, g_tok))))
                                 : (grammar_ != nullptr && grammar_->is_token_allowed_fast(s_j, g_tok));
                             if (legal) {
                                 dj = g_tok;
@@ -674,10 +887,16 @@ public:
 
                 bool stop_draft = is_eos(dj);
                 if (!stop_draft && grammar_) {
-                    CompiledGrammar::MaskQuery mq_chk;
-                    query_mask(s_next, mq_chk);
-                    if (!mq_chk.unconstrained && !mq_chk.wide_greedy_hint && mq_chk.allowed.empty()) {
+                    // Stop drafting cleanly before forced InjectingTokens sequences so the outer loop's
+                    // |M| == 1 Jump-Forward executes InjectingTokens with 0 draft lm_head calls!
+                    if (s_next.phase == CranePhase::InjectingTokens) {
                         stop_draft = true;
+                    } else {
+                        CompiledGrammar::MaskQuery mq_chk;
+                        query_mask(s_next, mq_chk);
+                        if (!mq_chk.unconstrained && !mq_chk.wide_greedy_hint && mq_chk.allowed.empty()) {
+                            stop_draft = true;
+                        }
                     }
                 }
                 s_j = s_next;
@@ -781,14 +1000,18 @@ public:
                 }
                 const int slot = L + j;
                 const auto& mq_j = draft_masks[j];
-                const std::vector<int32_t>* forbid_j = mq_j.forbid_eos ? &eos_ids_ : nullptr;
+                std::vector<int32_t> forbid_j_buf;
+                const std::vector<int32_t>* forbid_j = build_forbid_vec(mq_j, forbid_j_buf);
 
                 if (is_greedy) {
                     int32_t t_star = -1;
                     if (fast_gpu_greedy_b && slot < static_cast<int>(v_greedy_b.size()) && v_greedy_b[slot] >= 0) {
                         int32_t cand = v_greedy_b[slot];
                         if (mq_j.unconstrained) {
-                            if (!mq_j.forbid_eos || !is_eos(cand)) t_star = cand;
+                            if ((!mq_j.forbid_eos || !is_eos(cand))
+                                && (mq_j.forbidden_ids.empty() || (grammar_ != nullptr && grammar_->is_token_allowed_fast(draft_states[j], cand)))) {
+                                t_star = cand;
+                            }
                         } else if (mq_j.wide_greedy_hint && grammar_) {
                             if (grammar_->is_token_allowed_fast(draft_states[j], cand)) t_star = cand;
                         }
@@ -797,7 +1020,7 @@ public:
                         t_star = select_from_logits(
                             draft_states[j], mq_j, v_logits[slot], v_cands[slot], ver_hist, nullptr, target_, nullptr, false);
                     }
-                    if (t_star < 0 && (mq_j.wide_greedy_hint || (mq_j.unconstrained && mq_j.forbid_eos)) && grammar_) {
+                    if (t_star < 0 && (mq_j.wide_greedy_hint || (mq_j.unconstrained && (mq_j.forbid_eos || !mq_j.forbidden_ids.empty()))) && grammar_) {
                         // Fast zero-recompute path: fetch already-computed GPU full logits (0.1 ms D2H!)
                         std::vector<float> fb_l;
                         if (target_.fetch_cached_verify_logits(slot, fb_l)) {
@@ -855,8 +1078,19 @@ public:
 
             res.stats.draft_tokens_accepted += n_acc;
 
-            // Emit F and accepted draft prefix [d_0 .. d_{n_acc - 1}]
-            for (int32_t ft : forced_F) emit_token(ft);
+            // Emit F and accepted draft prefix [d_0 .. d_{n_acc - 1}] with per-token stop check & exact KV rollback
+            for (int fi = 0; fi < L; ++fi) {
+                if (emit_token(forced_F[static_cast<size_t>(fi)], forced_phases[static_cast<size_t>(fi)])) {
+                    int32_t stop_pos = std::max<int32_t>(0, pos_start + fi + 1);
+                    target_.rollback_kv(stop_pos);
+                    if (draft_) draft_->rollback_kv(stop_pos);
+                    break;
+                }
+                gstate = forced_post_states[static_cast<size_t>(fi)];
+                notify_new_tools(gstate);
+            }
+            if (stop_triggered) break;
+
             bool accepted_eos = false;
             for (int j = 0; j < n_acc; ++j) {
                 if (is_eos(draft_toks[j])) {
@@ -867,11 +1101,22 @@ public:
                     res.stats.crane_think_tokens += 1;
                 }
                 if (grammar_ && draft_states[j].phase == CranePhase::Thinking
-                    && draft_states[j + 1].phase == CranePhase::InjectingCloseThink) {
+                    && draft_states[j + 1].phase == CranePhase::InjectingTokens
+                    && draft_states[j + 1].is_crane_cutoff_inject) {
                     res.stats.crane_forced_cutoff = true;
                 }
-                emit_token(draft_toks[j]);
+                if (emit_token(draft_toks[j], draft_states[j].phase)) {
+                    int32_t stop_pos = std::max<int32_t>(0, pos_start + L + j + 1);
+                    target_.rollback_kv(stop_pos);
+                    if (draft_) draft_->rollback_kv(stop_pos);
+                    gstate = draft_states[j + 1];
+                    notify_new_tools(gstate);
+                    break;
+                }
+                gstate = draft_states[j + 1];
+                notify_new_tools(gstate);
             }
+            if (stop_triggered) break;
 
             // B.4 Commit & Atomic KV Rollback
             if (n_acc < K_eff) {
@@ -880,19 +1125,20 @@ public:
                 // SpeculativePairEngine Rule (Section 3.4): ONLY rollback draft_engine; NEVER prefill t_next!
                 if (draft_) draft_->rollback_kv(new_pos);
 
-                if (t_next < 0 || is_eos(t_next) || static_cast<int>(res.generated_ids.size()) >= max_new_tokens) {
+                if (t_next < 0 || is_eos(t_next) || static_cast<int>(res.generated_ids.size()) >= effective_max_new) {
                     if (t_next >= 0 && is_eos(t_next)) res.stats.hit_eos = true;
                     break;
                 }
                 if (grammar_ && draft_states[n_acc].phase == CranePhase::Thinking) {
                     res.stats.crane_think_tokens += 1;
                 }
-                emit_token(t_next);
+                CranePhase prev_ph_rej = draft_states[n_acc].phase;
+                if (emit_token(t_next, prev_ph_rej)) break;
                 last_committed = t_next;
                 if (grammar_) {
-                    CranePhase prev_ph = draft_states[n_acc].phase;
                     gstate = grammar_->step(draft_states[n_acc], t_next);
-                    if (prev_ph == CranePhase::Thinking && gstate.phase == CranePhase::InjectingCloseThink) {
+                    notify_new_tools(gstate);
+                    if (prev_ph_rej == CranePhase::Thinking && gstate.phase == CranePhase::InjectingTokens && gstate.is_crane_cutoff_inject) {
                         res.stats.crane_forced_cutoff = true;
                     }
                 }
@@ -902,7 +1148,7 @@ public:
                     target_.rollback_kv(std::max<int32_t>(0, pos_start + L + K_eff + 1 + cfg_.debug_rollback_offset));
                 }
                 if (accepted_eos || bonus_suppressed_eos || bonus_empty
-                    || static_cast<int>(res.generated_ids.size()) >= max_new_tokens) {
+                    || static_cast<int>(res.generated_ids.size()) >= effective_max_new) {
                     if (accepted_eos || bonus_suppressed_eos) res.stats.hit_eos = true;
                     break;
                 }
@@ -916,7 +1162,10 @@ public:
                     if (fast_gpu_greedy_b && slot < static_cast<int>(v_greedy_b.size()) && v_greedy_b[slot] >= 0) {
                         int32_t cand = v_greedy_b[slot];
                         if (mq_bonus.unconstrained) {
-                            if (!mq_bonus.forbid_eos || !is_eos(cand)) t_bonus = cand;
+                            if ((!mq_bonus.forbid_eos || !is_eos(cand))
+                                && (mq_bonus.forbidden_ids.empty() || (grammar_ != nullptr && grammar_->is_token_allowed_fast(draft_states[K_eff], cand)))) {
+                                t_bonus = cand;
+                            }
                         } else if (mq_bonus.wide_greedy_hint && grammar_) {
                             if (grammar_->is_token_allowed_fast(draft_states[K_eff], cand)) t_bonus = cand;
                         }
@@ -926,7 +1175,7 @@ public:
                             draft_states[K_eff], mq_bonus, v_logits[slot], v_cands[slot], history,
                             nullptr, target_, nullptr, false);
                     }
-                    if (t_bonus < 0 && (mq_bonus.wide_greedy_hint || (mq_bonus.unconstrained && mq_bonus.forbid_eos)) && grammar_) {
+                    if (t_bonus < 0 && (mq_bonus.wide_greedy_hint || (mq_bonus.unconstrained && (mq_bonus.forbid_eos || !mq_bonus.forbidden_ids.empty()))) && grammar_) {
                         std::vector<float> fb_l;
                         if (target_.fetch_cached_verify_logits(slot, fb_l)) {
                             std::vector<int32_t> empty_c;
@@ -960,25 +1209,22 @@ public:
                 if (grammar_ && draft_states[K_eff].phase == CranePhase::Thinking) {
                     res.stats.crane_think_tokens += 1;
                 }
-                emit_token(t_bonus);
+                CranePhase prev_ph_b = draft_states[K_eff].phase;
+                if (emit_token(t_bonus, prev_ph_b)) break;
                 last_committed = t_bonus;
                 if (grammar_) {
-                    CranePhase prev_ph = draft_states[K_eff].phase;
                     gstate = grammar_->step(draft_states[K_eff], t_bonus);
-                    if (prev_ph == CranePhase::Thinking && gstate.phase == CranePhase::InjectingCloseThink) {
+                    notify_new_tools(gstate);
+                    if (prev_ph_b == CranePhase::Thinking && gstate.phase == CranePhase::InjectingTokens && gstate.is_crane_cutoff_inject) {
                         res.stats.crane_forced_cutoff = true;
                     }
                 }
             }
         }
 
-        if (draft_ && pending_draft_catchup >= 0 && draft_->current_pos() < max_ctx) {
-            draft_->prefill_tokens_only({pending_draft_catchup});
-            pending_draft_catchup = -1;
-        }
         res.stats.decode_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - t_dec0).count();
-        res.stats.tokens_generated = static_cast<int>(res.generated_ids.size());
+        finalize_result(pending_draft_catchup);
         return res;
     }
 

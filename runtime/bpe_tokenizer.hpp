@@ -262,9 +262,17 @@ struct AddedToken {
     bool special = false;
 };
 
+struct ToolCallSpec {
+    std::string id;
+    std::string name;
+    std::string arguments_json;  // validated compact JSON object string (e.g. {"x":1})
+};
+
 struct ChatMessage {
     std::string role;
     std::string content;
+    std::vector<ToolCallSpec> tool_calls;
+    std::string tool_call_id;
 };
 
 class BpeTokenizer {
@@ -296,6 +304,8 @@ public:
         im_start_id_ = -1;
         im_end_id_ = -1;
         endoftext_id_ = -1;
+        tool_call_open_id_ = -1;
+        tool_call_close_id_ = -1;
 
         {
             Sha256 sha;
@@ -350,6 +360,8 @@ public:
                 if (at.content == "<|im_start|>") im_start_id_ = at.id;
                 else if (at.content == "<|im_end|>") { im_end_id_ = at.id; eos_ids_.push_back(at.id); }
                 else if (at.content == "<|endoftext|>") { endoftext_id_ = at.id; eos_ids_.push_back(at.id); }
+                else if (at.content == "<tool_call>") tool_call_open_id_ = at.id;
+                else if (at.content == "</tool_call>") tool_call_close_id_ = at.id;
             }
         }
 
@@ -401,6 +413,9 @@ public:
     int32_t im_start_id() const { return im_start_id_; }
     int32_t im_end_id() const { return im_end_id_; }
     int32_t endoftext_id() const { return endoftext_id_; }
+    int32_t tool_call_open_id() const { return tool_call_open_id_; }
+    int32_t tool_call_close_id() const { return tool_call_close_id_; }
+    int32_t byte_token_id(uint8_t b) const { return byte_to_token_id_[b]; }
     const std::vector<int32_t>& eos_ids() const { return eos_ids_; }
     int32_t primary_eos_id() const {
         if (im_end_id_ >= 0) return im_end_id_;
@@ -724,8 +739,108 @@ public:
         return out;
     }
 
+    // Escape a JSON string fragment (internal helper for ChatML tool_call serialization)
+    static std::string escape_json_str(std::string_view s) {
+        std::string out;
+        out.reserve(s.size() + 8);
+        for (char ch : s) {
+            unsigned char c = static_cast<unsigned char>(ch);
+            if (c == '\\') out += "\\\\";
+            else if (c == '"') out += "\\\"";
+            else if (c == '\n') out += "\\n";
+            else if (c == '\r') out += "\\r";
+            else if (c == '\t') out += "\\t";
+            else if (c < 0x20u) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                out += buf;
+            } else {
+                out.push_back(ch);
+            }
+        }
+        return out;
+    }
+
+    // Format Qwen2.5 ChatML prompt with full official multi-turn tool-calling template
+    // (supports <tools> system injection, assistant tool_calls, and grouped consecutive role:"tool" -> <tool_response>)
+    std::string format_chatml_with_tools(
+        const std::vector<ChatMessage>& messages,
+        const std::vector<std::string>& tool_json_defs,
+        bool add_generation_prompt = true
+    ) const {
+        const bool has_tools = !tool_json_defs.empty();
+        std::string out;
+        size_t start_idx = 0;
+
+        if (has_tools) {
+            std::string sys_text = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.";
+            if (!messages.empty() && messages[0].role == "system") {
+                sys_text = messages[0].content;
+                start_idx = 1;
+            }
+            out += "<|im_start|>system\n";
+            out += sys_text;
+            out += "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+                   "You are provided with function signatures within <tools></tools> XML tags:\n<tools>";
+            for (const auto& tdef : tool_json_defs) {
+                out += "\n";
+                out += tdef;
+            }
+            out += "\n</tools>\n\nFor each function call, return a json object with function name and arguments "
+                   "within <tool_call></tool_call> XML tags:\n<tool_call>\n"
+                   "{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call><|im_end|>\n";
+        }
+
+        for (size_t i = start_idx; i < messages.size(); ++i) {
+            const auto& m = messages[i];
+            if (m.role == "tool") {
+                // Group consecutive role == "tool" messages inside a single <|im_start|>user turn
+                out += "<|im_start|>user\n";
+                size_t j = i;
+                while (j < messages.size() && messages[j].role == "tool") {
+                    if (j > i) out += "\n";
+                    out += "<tool_response>\n";
+                    out += messages[j].content;
+                    out += "\n</tool_response>";
+                    ++j;
+                }
+                out += "<|im_end|>\n";
+                i = j - 1;
+                continue;
+            }
+            if (m.role == "assistant") {
+                out += "<|im_start|>assistant\n";
+                out += m.content;
+                for (size_t ti = 0; ti < m.tool_calls.size(); ++ti) {
+                    if (ti > 0 || !m.content.empty()) out += "\n";
+                    out += "<tool_call>\n{\"name\": \"";
+                    out += escape_json_str(m.tool_calls[ti].name);
+                    out += "\", \"arguments\": ";
+                    out += m.tool_calls[ti].arguments_json.empty() ? "{}" : m.tool_calls[ti].arguments_json;
+                    out += "}\n</tool_call>";
+                }
+                out += "<|im_end|>\n";
+                continue;
+            }
+            out += "<|im_start|>";
+            out += m.role;
+            out += "\n";
+            out += m.content;
+            out += "<|im_end|>\n";
+        }
+        if (add_generation_prompt) {
+            out += "<|im_start|>assistant\n";
+        }
+        return out;
+    }
+
     // Format Qwen2.5 ChatML prompt from message list
     std::string format_chatml(const std::vector<ChatMessage>& messages, bool add_generation_prompt = true) const {
+        for (const auto& m : messages) {
+            if (m.role == "tool" || !m.tool_calls.empty()) {
+                return format_chatml_with_tools(messages, {}, add_generation_prompt);
+            }
+        }
         std::string out;
         for (const auto& m : messages) {
             out += "<|im_start|>";
@@ -1096,6 +1211,8 @@ private:
     int32_t im_start_id_ = -1;
     int32_t im_end_id_ = -1;
     int32_t endoftext_id_ = -1;
+    int32_t tool_call_open_id_ = -1;
+    int32_t tool_call_close_id_ = -1;
     std::vector<int32_t> eos_ids_;
 
     std::array<uint32_t, 256> byte_to_cp_{};

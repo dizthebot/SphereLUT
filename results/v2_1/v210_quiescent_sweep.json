@@ -1,0 +1,228 @@
+{
+  "schema_version": "spherelut_v210_quiescent_sweep_v1",
+  "generated_utc": "2026-12-16T10:11:43.854755+00:00",
+  "semantic_lineage_sha256": "e57ff5eed21c641f616cd5c507722636be812695f8f4d19cb7075122563dce6e",
+  "quiescence_preflight": {
+    "sample1": {
+      "raw_sm_pct": 0.0,
+      "eff_sm_pct": 0.0,
+      "power_w": 90.89,
+      "used_mib": 783.0,
+      "free_mib": 15279.0,
+      "total_mib": 16376.0
+    },
+    "sample2": {
+      "raw_sm_pct": 2.0,
+      "eff_sm_pct": 0.182,
+      "power_w": 24.48,
+      "used_mib": 782.0,
+      "free_mib": 15280.0,
+      "total_mib": 16376.0
+    },
+    "eff_sm_pct": 0.182,
+    "free_mib": 15279.0,
+    "used_mib": 783.0,
+    "total_mib": 16376.0,
+    "power_w": 90.89,
+    "ollama_size_vram": 0
+  },
+  "draft_k": 2,
+  "repeats": 5,
+  "n_boot": 5000,
+  "disclosure": "SphereLUT v2.1 pairs Qwen2.5-7B-Instruct 5x K(4) with distilled Qwen2.5-0.5B-Instruct 8x K(4) inside <= 4.50 GiB combined VRAM; llama.cpp b12987 rows report standalone single-model GGUF throughput (-ngl 99 -fa on -np 1 --no-cache-prompt --jinja, without --model-draft).",
+  "speedup_summary": {
+    "free_chatml": {
+      "base_tok_s": 139.24,
+      "spec_tok_s": 210.27,
+      "speedup": 1.5098,
+      "ci95_low": 1.4625,
+      "ci95_high": 1.5588,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 0.0002,
+      "gate_floor": 1.35,
+      "greedy_mismatches": 0,
+      "passes_gate": true
+    },
+    "json_crane": {
+      "base_tok_s": 146.31,
+      "spec_tok_s": 235.81,
+      "speedup": 1.6117,
+      "ci95_low": 1.5529,
+      "ci95_high": 1.6693,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 1.0,
+      "gate_floor": 1.75,
+      "greedy_mismatches": 0,
+      "passes_gate": false
+    },
+    "tool_calling": {
+      "base_tok_s": 316.18,
+      "spec_tok_s": 391.95,
+      "speedup": 1.2396,
+      "ci95_low": 1.1331,
+      "ci95_high": 1.3429,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 1.0,
+      "gate_floor": 1.7,
+      "greedy_mismatches": 0,
+      "passes_gate": false
+    }
+  },
+  "prefix_cache_4turn": {
+    "prefix_cache_off": {
+      "turn234_prefill_ms": [
+        1884.54,
+        1889.72,
+        1925.45,
+        1881.92,
+        1896.84,
+        1932.1,
+        1878.12,
+        1902.7,
+        1933.52,
+        1881.11,
+        1909.67,
+        1933.5,
+        1883.36,
+        1916.18,
+        1930.05
+      ],
+      "mean_prefill_ms": 1905.252,
+      "max_kv_prefix_reused_tokens": 0
+    },
+    "prefix_cache_on": {
+      "turn234_prefill_ms": [
+        66.0,
+        66.38,
+        67.85,
+        65.49,
+        66.67,
+        67.51,
+        63.28,
+        66.55,
+        66.73,
+        63.62,
+        64.04,
+        66.95,
+        63.72,
+        64.12,
+        65.47
+      ],
+      "mean_prefill_ms": 65.625,
+      "max_kv_prefix_reused_tokens": 2771
+    },
+    "ttft_speedup": 29.0323,
+    "ci95_low": 28.7762,
+    "ci95_high": 29.3143,
+    "p_value_gt_1_50": 0.0002,
+    "kv_prefix_reused_tokens": 2771,
+    "passes_gate": true
+  },
+  "llamacpp": {
+    "iq2_xs": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-IQ2_XS.gguf",
+      "file_gib": 2.2995,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 193.65,
+        "tok_s_repeats": [
+          193.73,
+          193.9,
+          193.49,
+          193.7,
+          193.43
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 165.57,
+        "tok_s_repeats": [
+          163.14,
+          164.67,
+          166.66,
+          167.55,
+          165.84
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 189.13,
+        "tok_s_repeats": [
+          188.99,
+          189.17,
+          189.41,
+          188.96,
+          189.14
+        ]
+      }
+    },
+    "q2_k": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-Q2_K.gguf",
+      "file_gib": 2.8088,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 178.14,
+        "tok_s_repeats": [
+          178.11,
+          177.94,
+          178.07,
+          178.12,
+          178.47
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 136.64,
+        "tok_s_repeats": [
+          133.96,
+          136.67,
+          138.81,
+          136.33,
+          137.43
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 176.97,
+        "tok_s_repeats": [
+          177.25,
+          176.97,
+          176.88,
+          176.9,
+          176.87
+        ]
+      }
+    },
+    "q4_k_m": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-Q4_K_M.gguf",
+      "file_gib": 4.3615,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 126.41,
+        "tok_s_repeats": [
+          126.32,
+          126.45,
+          126.52,
+          126.43,
+          126.34
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 116.44,
+        "tok_s_repeats": [
+          116.62,
+          116.24,
+          116.23,
+          116.77,
+          116.36
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 126.37,
+        "tok_s_repeats": [
+          126.6,
+          126.33,
+          126.38,
+          126.46,
+          126.06
+        ]
+      }
+    }
+  }
+}

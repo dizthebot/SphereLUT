@@ -39,6 +39,10 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from lattice_llm.anytime_guard import (  # noqa: E402
+    AnytimeBudgetGuard,
+    add_anytime_args,
+)
 from lattice_llm.eval_harness import set_deterministic_env  # noqa: E402
 from lattice_llm.qat_trainer import (  # noqa: E402
     PackedCodeSTELinear,
@@ -103,8 +107,8 @@ def _check_gpu_quiescent() -> dict[str, Any]:
             for bad in ("run_prover_falsifier", "run_hippo_ablation", "p102_gpu_", "wave4"):
                 if bad in cmd or bad in name:
                     raise RuntimeError(f"Competing GPU job active: pid={pid} name={name}")
-            if "llama-server" in name and "--models-preset" not in cmd:
-                raise RuntimeError(f"Active llama-server worker running: pid={pid}")
+            if "llama-server" in name and "--models-preset" not in cmd and "-ngl 0" not in cmd:
+                raise RuntimeError(f"Active GPU llama-server worker running: pid={pid}")
 
     smi = subprocess.run(
         [
@@ -322,6 +326,7 @@ def _distill_bf16_stage1(
     grad_accum: int,
     lr: float,
     device: torch.device,
+    guard: AnytimeBudgetGuard | None = None,
 ) -> dict[str, Any]:
     """Stage 1: Full-parameter BF16-autocast white-box distillation to Qwen2.5-7B Top-128 logits."""
     inner: Any = getattr(model, "model", None)
@@ -407,6 +412,8 @@ def _distill_bf16_stage1(
             if v_cur["val_kl_7b"] < best_kl:
                 best_kl = v_cur["val_kl_7b"]
                 best_sd = {k: v.detach().to(device="cpu", dtype=torch.float32).clone() for k, v in model.state_dict().items()}
+            if guard is not None:
+                guard.check_and_maybe_exit({"stage": "stage1_bf16", "step": step + 1, "best_kl": best_kl})
 
     if best_sd is not None:
         model.to(dtype=torch.float32)
@@ -441,6 +448,7 @@ def _packed_ste_qat_stage3(
     lr_norm_head: float,
     lr_latent: float,
     device: torch.device,
+    guard: AnytimeBudgetGuard | None = None,
 ) -> dict[str, Any]:
     """Stage 3: Packed-STE QAT (`latent_on_gpu=True`, frozen `K(4)` codebook `0.0` drift, Warm-CD)."""
     q_model.to(device)
@@ -614,6 +622,8 @@ def _packed_ste_qat_stage3(
             if v_cur["val_kl_7b"] < best_kl:
                 best_kl = v_cur["val_kl_7b"]
                 best_state = _snapshot_cpu()
+            if guard is not None:
+                guard.check_and_maybe_exit({"stage": "stage3_qat", "step": step + 1, "best_kl": best_kl})
 
     if best_state is not None:
         q_model.load_state_dict(best_state, strict=True)
@@ -661,8 +671,8 @@ def _packed_ste_qat_stage3(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build 7B-distilled Qwen2.5-0.5B K(4) draft .slm for Branch 1C")
-    ap.add_argument("--model-id", type=str, default="Qwen/Qwen2.5-0.5B")
+    ap = argparse.ArgumentParser(description="Build 7B-distilled Qwen2.5-0.5B K(4) draft .slm for Branch 1C / v2.1")
+    ap.add_argument("--model-id", "--student-model", dest="model_id", type=str, default="Qwen/Qwen2.5-0.5B")
     ap.add_argument("--stages", type=int, choices=[3, 4, 5, 6, 7, 8], default=3)
     ap.add_argument("--bf16-steps", type=int, default=220)
     ap.add_argument("--qat-steps", type=int, default=240)
@@ -677,7 +687,9 @@ def main() -> None:
     ap.add_argument("--bf16-cache", type=Path, default=REPO_ROOT / "results" / "v2" / "_cache_0p5b_distill7b_bf16.pt")
     ap.add_argument("--out-ckpt", type=Path, default=None)
     ap.add_argument("--out-slm", type=Path, default=None)
-    ap.add_argument("--report", type=Path, default=None)
+    ap.add_argument("--report", "--out-report", dest="report", type=Path, default=None)
+    ap.add_argument("--max-slm-gib", type=float, default=0.90)
+    add_anytime_args(ap)
     args = ap.parse_args()
 
     t_all = time.perf_counter()
@@ -695,7 +707,10 @@ def main() -> None:
     from huggingface_hub import snapshot_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    snap_path = snapshot_download(args.model_id, local_files_only=True)
+    try:
+        snap_path = snapshot_download(args.model_id, local_files_only=True)
+    except Exception:
+        snap_path = snapshot_download(args.model_id)
     model_rev = Path(snap_path).name
     tokenizer = AutoTokenizer.from_pretrained(snap_path, local_files_only=True)
     splits, _ = load_splits_readonly(
@@ -709,9 +724,43 @@ def main() -> None:
     val_path = args.teacher_dir / "val_shard.pt"
     if not shard_paths or not val_path.exists():
         raise FileNotFoundError(f"7B sparse teacher shards not found in {args.teacher_dir}")
+    teacher_manifest_p = args.teacher_dir / "shards_manifest.json"
+    teacher_manifest_sha = _sha256_file(teacher_manifest_p) if teacher_manifest_p.exists() else _sha256_file(val_path)
+
+    guard = AnytimeBudgetGuard(
+        stop_file=args.stop_file,
+        wall_budget_sec=args.wall_budget_sec,
+        resume_state_path=args.resume_state,
+        lineage_payload={
+            "script": "build_distill_draft_0p5b.py",
+            "student_model": args.model_id,
+            "student_rev": model_rev,
+            "teacher_manifest_sha256": teacher_manifest_sha,
+            "holdout_manifest_sha256": holdout_sha_before,
+            "stages": args.stages,
+            "bf16_steps": args.bf16_steps,
+            "qat_steps": args.qat_steps,
+            "batch_size": args.batch_size,
+            "grad_accum": args.grad_accum,
+            "seed": SEED,
+        },
+    )
+    guard.load_resume_state()
+    guard.check_and_maybe_exit({"stage": "init"})
+
     stream = SparseTeacherShardStream(shard_paths=shard_paths, val_path=val_path)
     val_shard = stream.get_val_shard()
     assert val_shard is not None
+
+    # Adapt batch/accum cleanly if teacher shards use seq_len=1024 to preserve <=6 GiB peak VRAM
+    val_seq_len = int(val_shard["input_ids"].shape[1])
+    eff_bs = args.batch_size
+    eff_ga = args.grad_accum
+    if val_seq_len >= 1024 and eff_bs > 2:
+        scale_f = eff_bs // 2
+        eff_bs = 2
+        eff_ga = eff_ga * scale_f
+        print(f"[draft-0.5b] Scaled microbatch for seq_len={val_seq_len}: batch_size={eff_bs}, grad_accum={eff_ga}", flush=True)
 
     device = torch.device("cuda")
     torch.cuda.reset_peak_memory_stats(device)
@@ -737,10 +786,11 @@ def main() -> None:
             stream=stream,
             val_shard=val_shard,
             steps=args.bf16_steps,
-            batch_size=args.batch_size,
-            grad_accum=args.grad_accum,
+            batch_size=eff_bs,
+            grad_accum=eff_ga,
             lr=args.bf16_lr,
             device=device,
+            guard=guard,
         )
         args.bf16_cache.parent.mkdir(parents=True, exist_ok=True)
         torch.save(
@@ -748,6 +798,8 @@ def main() -> None:
             args.bf16_cache,
         )
         print(f"[draft-0.5b] Saved BF16 distilled cache -> {args.bf16_cache}", flush=True)
+        guard.save_resume_state({"stage": "stage1_done", "bf16_cache": str(args.bf16_cache)})
+        guard.check_and_maybe_exit({"stage": "stage1_done", "bf16_cache": str(args.bf16_cache)})
     else:
         stage1_stats = {"skipped": True}
 
@@ -803,12 +855,13 @@ def main() -> None:
             steps=args.qat_steps,
             reassign_every=50,
             freeze_last_steps=min(60, max(args.qat_steps // 4, 20)),
-            batch_size=args.batch_size,
-            grad_accum=args.grad_accum,
+            batch_size=eff_bs,
+            grad_accum=eff_ga,
             lr_scales=args.qat_lr_scales,
             lr_norm_head=args.qat_lr_norm_head,
             lr_latent=args.qat_lr_latent,
             device=device,
+            guard=guard,
         )
     else:
         v_ptq = _eval_val_7b_agree(q_model, val_shard, device)
@@ -875,7 +928,7 @@ def main() -> None:
     exp_proc = subprocess.run(exp_cmd, capture_output=True, text=True, check=True)
     slm_info = json.loads(exp_proc.stdout)
     slm_gib = round(out_slm.stat().st_size / (1024**3), 4)
-    assert slm_gib <= 0.90, f"Draft .slm exceeds 0.90 GiB spec cap: {slm_gib} GiB"
+    assert slm_gib <= float(args.max_slm_gib), f"Draft .slm exceeds {args.max_slm_gib} GiB spec cap: {slm_gib} GiB"
 
     holdout_sha_after = _sha256_file(HOLDOUT_MANIFEST)
     assert holdout_sha_after == holdout_sha_before, "Holdout manifest mutated!"
@@ -883,8 +936,10 @@ def main() -> None:
     summary = {
         "schema_version": "spherelut_v2_branch1c_draft_0p5b_v1",
         "model_id": args.model_id,
+        "model_rev": model_rev,
         "stages": args.stages,
         "bpd_tag": bpd_tag,
+        "semantic_lineage_sha256": guard.semantic_lineage_sha256,
         "quiescence_preflight": quiescence,
         "stage1_bf16_distill": stage1_stats,
         "stage3_packed_ste_qat": stage3_stats,
@@ -900,6 +955,7 @@ def main() -> None:
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    guard.save_resume_state({"stage": "completed", "out_slm": str(out_slm), "report": str(report_path)}, status="completed")
     print(json.dumps(summary, indent=2), flush=True)
 
 

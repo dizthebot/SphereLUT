@@ -27,15 +27,29 @@ import hashlib
 import json
 import math
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
-import torch
-import torch.nn as nn
+_REPO_ROOT_INIT = Path(__file__).resolve().parents[1]
+_SRC_DIR_INIT = _REPO_ROOT_INIT / "src"
+if str(_REPO_ROOT_INIT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT_INIT))
+if str(_SRC_DIR_INIT) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR_INIT))
 
-from lattice_llm.eval_harness import load_zero_shot_items, set_deterministic_env
-from lattice_llm.qat_trainer import (
+import torch  # noqa: E402
+import torch.nn as nn  # noqa: E402
+
+from lattice_llm.anytime_guard import (  # noqa: E402
+    AnytimeBudgetGuard,
+    add_anytime_args,
+    check_gpu_quiescent,
+    sha256_file,
+)
+from lattice_llm.eval_harness import load_zero_shot_items, set_deterministic_env  # noqa: E402
+from lattice_llm.qat_trainer import (  # noqa: E402
     PackedQATConfig,
     SparseTeacherShardStream,
     build_or_load_qat_corpus,
@@ -43,8 +57,8 @@ from lattice_llm.qat_trainer import (
     run_packed_sparse_qat,
     streamed_build_sparse_teacher_shards,
 )
-from lattice_llm.rotations import fold_quarot_rotations
-from lattice_llm.streaming_7b import (
+from lattice_llm.rotations import fold_quarot_rotations  # noqa: E402
+from lattice_llm.streaming_7b import (  # noqa: E402
     PackedCodeGroupScaleLinear,
     load_packed_checkpoint,
     load_splits_readonly,
@@ -61,7 +75,18 @@ STAGE5_ROOT = RESULTS_ROOT / "stage5"
 QAT_OUT_ROOT = STAGE5_ROOT / "qat"
 CKPT_ROOT = STAGE5_ROOT / "checkpoints"
 CACHE_ROOT = REPO_ROOT / "cache"
+RESEARCH_CACHE_DEFAULT = Path(r"C:\Antigravity\Research\lattice_llm_frontier\cache")
 TEACHER_CACHE_ROOT = CACHE_ROOT / "stage5_qat_teacher"
+
+
+def _resolve_cache_root(override: Path | None = None) -> Path:
+    if override is not None:
+        return Path(override)
+    if (CACHE_ROOT / "splits").exists():
+        return CACHE_ROOT
+    if (RESEARCH_CACHE_DEFAULT / "splits").exists():
+        return RESEARCH_CACHE_DEFAULT
+    return CACHE_ROOT
 
 SEED = 20261208
 CORPUS_TRAIN_SEQS = 8192  # 8192 * 512 = 4,194,304 train tokens (reused across 3B & all 7B runs)
@@ -80,7 +105,10 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 def _resolve_model_path(model_id: str) -> tuple[str, str]:
     from huggingface_hub import snapshot_download
 
-    local_snap = snapshot_download(model_id, local_files_only=True)
+    try:
+        local_snap = str(snapshot_download(model_id, local_files_only=True))
+    except Exception:
+        local_snap = str(snapshot_download(model_id))
     rev = Path(local_snap).name
     return local_snap, rev
 
@@ -130,8 +158,9 @@ def _read_rotation_tensors_from_ckpt(ckpt_dir: Path) -> dict[str, torch.Tensor |
 def _get_or_build_quarot_folded(
     ref_cpu_model: nn.Module,
     model_slug: str,
+    cache_root: Path = CACHE_ROOT,
 ) -> tuple[nn.Module, dict[str, Any]]:
-    folded_cache = CACHE_ROOT / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
+    folded_cache = cache_root / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
     folded_cache.parent.mkdir(parents=True, exist_ok=True)
     folded_cpu = copy.deepcopy(ref_cpu_model)
     if folded_cache.exists():
@@ -151,9 +180,9 @@ def _get_or_build_quarot_folded(
     return folded_cpu, fold_info
 
 
-def _load_folded_state_dict_cpu(model_slug: str) -> dict[str, torch.Tensor] | None:
+def _load_folded_state_dict_cpu(model_slug: str, cache_root: Path = CACHE_ROOT) -> dict[str, torch.Tensor] | None:
     """Load ONLY the cached QuaRot-folded CPU `state_dict` (~6.8 GiB 3B / ~14.2 GiB 7B) for on-demand FP16 anchoring."""
-    folded_cache = CACHE_ROOT / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
+    folded_cache = cache_root / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
     if not folded_cache.exists():
         print(f"[stage5.2] WARNING: Folded FP16 cache missing at {folded_cache}; falling back to u_ldlq init", flush=True)
         return None
@@ -585,11 +614,20 @@ def run_stage5_2_model(
 ) -> None:
     from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
+    device = str(args.device)
+    if device.startswith("cuda") and not args.prepare_corpus_only:
+        quiesc = check_gpu_quiescent()
+        print(f"[stage5.2] GPU quiescent: {quiesc}", flush=True)
+
     set_deterministic_env(SEED, strict_ref=True)
     model_slug = model_id.replace("/", "__")
-    out_dir = QAT_OUT_ROOT / model_slug
+    cache_root = _resolve_cache_root(args.cache_root)
+    teacher_cache_root = Path(args.teacher_dir).parent if args.teacher_dir else (cache_root / "stage5_qat_teacher")
+    qat_out_root = Path(args.out_dir) if args.out_dir is not None else QAT_OUT_ROOT
+    ckpt_out_root = (Path(args.out_dir) / "checkpoints") if args.out_dir is not None else CKPT_ROOT
+    base_ckpt_root = Path(args.base_ckpt_root) if args.base_ckpt_root is not None else ckpt_out_root
+    out_dir = qat_out_root / model_slug
     out_dir.mkdir(parents=True, exist_ok=True)
-    device = str(args.device)
 
     snap_path, model_rev = _resolve_model_path(model_id)
     print(f"\n[stage5.2] Initializing {model_id} @ {model_rev} ...", flush=True)
@@ -598,10 +636,11 @@ def run_stage5_2_model(
     is_7b = int(getattr(model_cfg, "hidden_size", 2048)) >= 3072
 
     # STRICT READ-ONLY holdout manifest load + SHA-256 + 0 32-token overlap verification
+    holdout_sha_before = sha256_file(RESULTS_ROOT / ".holdout_manifest.json")
     splits, split_audit = load_splits_readonly(
         model_id=model_id,
         tokenizer=tokenizer,
-        cache_root=CACHE_ROOT,
+        cache_root=cache_root,
         manifest_path=RESULTS_ROOT / ".holdout_manifest.json",
     )
     print(
@@ -610,23 +649,53 @@ def run_stage5_2_model(
         flush=True,
     )
 
-    # Build or load shared zero-overlap 4.19M-token QAT corpus (exact Qwen2.5 tokenizer shared across 3B & 7B!)
-    corpus_cache = TEACHER_CACHE_ROOT / f"qat_corpus_qwen25_4m_s{SEED}.pt"
-    eval_splits_map = {
-        "wt2_test": splits.wt2_tokens,
-        "c4_val": splits.c4_val_tokens,
-        "s4096": splits.s4096_tokens,
-    }
-    train_tokens, val_tokens, corpus_audit = build_or_load_qat_corpus(
-        tokenizer=tokenizer,
-        eval_splits=eval_splits_map,
-        cache_path=corpus_cache,
-        n_train_seqs=CORPUS_TRAIN_SEQS,
-        n_val_seqs=CORPUS_VAL_SEQS,
-        seq_len=CORPUS_SEQ_LEN,
-        seed=SEED,
-    )
-    _atomic_write_json(QAT_OUT_ROOT / "corpus_holdout_audit.json", corpus_audit)
+    # Build or load zero-overlap 4.19M-token QAT corpus (sealed Hybrid if --corpus-dir else base 4M web)
+    if args.corpus_dir is not None:
+        cdir = Path(args.corpus_dir)
+        cm_path = cdir / "corpus_manifest.json"
+        if not cm_path.exists():
+            raise FileNotFoundError(f"Missing corpus_manifest.json in {cdir}")
+        corpus_audit = json.loads(cm_path.read_text(encoding="utf-8"))
+        decon = corpus_audit.get("decontamination_verified") or {}
+        if decon.get("rolling_16tok_overlaps", -1) != 0 or decon.get("exact_prompt_overlaps", -1) != 0:
+            raise RuntimeError(f"Refusing unverified or contaminated Hybrid corpus: {decon}")
+        pt_p = Path(corpus_audit["corpus_pt_path"])
+        if not pt_p.exists():
+            cands = sorted(cdir.glob("hybrid_corpus_*.pt"))
+            if not cands:
+                raise FileNotFoundError(f"Hybrid corpus tensor missing in {cdir}")
+            pt_p = cands[0]
+        blob = torch.load(pt_p, map_location="cpu", weights_only=False)
+        train_tokens = blob["train_tokens"]
+        val_tokens = blob["val_tokens"]
+        corpus_manifest_sha = sha256_file(cm_path)
+        corpus_seq_len = int(train_tokens.shape[1])
+        shard_seqs = max(1, (512 * 512) // corpus_seq_len)
+        print(
+            f"[stage5.2] Loaded sealed 50/50 Hybrid corpus: train={list(train_tokens.shape)} "
+            f"val={list(val_tokens.shape)} shard_seqs={shard_seqs} sha={corpus_manifest_sha[:12]}",
+            flush=True,
+        )
+    else:
+        corpus_cache = teacher_cache_root / f"qat_corpus_qwen25_4m_s{SEED}.pt"
+        eval_splits_map = {
+            "wt2_test": splits.wt2_tokens,
+            "c4_val": splits.c4_val_tokens,
+            "s4096": splits.s4096_tokens,
+        }
+        train_tokens, val_tokens, corpus_audit = build_or_load_qat_corpus(
+            tokenizer=tokenizer,
+            eval_splits=eval_splits_map,
+            cache_path=corpus_cache,
+            n_train_seqs=CORPUS_TRAIN_SEQS,
+            n_val_seqs=CORPUS_VAL_SEQS,
+            seq_len=CORPUS_SEQ_LEN,
+            seed=SEED,
+        )
+        corpus_manifest_sha = str(corpus_audit["train_tokens_sha256"])
+        corpus_seq_len = CORPUS_SEQ_LEN
+        shard_seqs = SHARD_SEQS
+        _atomic_write_json(qat_out_root / "corpus_holdout_audit.json", corpus_audit)
     if args.prepare_corpus_only:
         return
 
@@ -636,17 +705,40 @@ def run_stage5_2_model(
     if unknown:
         raise ValueError(f"Unknown QAT run(s) for {model_id}: {unknown}. Available: {list(catalog.keys())}")
 
+    guard = AnytimeBudgetGuard(
+        stop_file=args.stop_file,
+        wall_budget_sec=args.wall_budget_sec,
+        resume_state_path=args.resume_state,
+        lineage_payload={
+            "script": "stage5_qat_7b.py",
+            "model_id": model_id,
+            "model_rev": model_rev,
+            "holdout_manifest_sha256": holdout_sha_before,
+            "corpus_manifest_sha256": corpus_manifest_sha,
+            "seed": SEED,
+            "runs": list(run_list),
+            "tokens": args.tokens,
+            "qat_mode": args.qat_mode,
+            "seq_len": corpus_seq_len,
+            "top_k": int(args.top_k),
+            "mcq_5": bool(args.mcq_5),
+        },
+    )
+    prev_resume = guard.load_resume_state()
+    completed_runs: list[str] = list((prev_resume or {}).get("state", {}).get("completed_runs") or [])
+
     # Determine how many teacher shards are needed for requested runs
     if args.probe_7b_vram:
-        needed_seqs = SHARD_SEQS  # 1 shard = 262,144 tokens (plenty for 10-step VRAM/speed probe!)
+        needed_seqs = shard_seqs  # 1 shard = 262,144 tokens (plenty for VRAM/speed probe!)
+    elif args.all_teacher_shards or args.prepare_teacher_only:
+        needed_seqs = int(train_tokens.shape[0])
     else:
         max_toks = max(int(args.tokens or catalog[r]["default_tokens"]) for r in run_list)
-        needed_seqs = min(int(train_tokens.shape[0]), max(SHARD_SEQS, ((max_toks + CORPUS_SEQ_LEN - 1) // CORPUS_SEQ_LEN)))
-        # Round up to full shards so shards stay uniform
-        needed_seqs = min(int(train_tokens.shape[0]), ((needed_seqs + SHARD_SEQS - 1) // SHARD_SEQS) * SHARD_SEQS)
+        needed_seqs = min(int(train_tokens.shape[0]), max(shard_seqs, ((max_toks + corpus_seq_len - 1) // corpus_seq_len)))
+        needed_seqs = min(int(train_tokens.shape[0]), ((needed_seqs + shard_seqs - 1) // shard_seqs) * shard_seqs)
 
-    shard_dir = TEACHER_CACHE_ROOT / f"{model_slug}_topk{args.top_k}"
-    n_needed_shards = (needed_seqs + SHARD_SEQS - 1) // SHARD_SEQS
+    shard_dir = Path(args.teacher_dir) if args.teacher_dir else (teacher_cache_root / f"{model_slug}_topk{args.top_k}")
+    n_needed_shards = (needed_seqs + shard_seqs - 1) // shard_seqs
     expected_shards = [shard_dir / f"train_shard_{i:04d}.pt" for i in range(n_needed_shards)]
     val_shard_p = shard_dir / "val_shard.pt"
     if val_shard_p.exists() and all(p.exists() for p in expected_shards):
@@ -657,18 +749,20 @@ def run_stage5_2_model(
         )
         teacher_meta: dict[str, Any] = {
             "top_k": int(args.top_k),
-            "seq_len": CORPUS_SEQ_LEN,
+            "seq_len": corpus_seq_len,
             "n_train_seqs": needed_seqs,
             "n_val_seqs": int(val_tokens.shape[0]),
-            "shard_seqs": SHARD_SEQS,
+            "shard_seqs": shard_seqs,
             "n_shards": n_needed_shards,
             "val_path": str(val_shard_p),
             "shard_paths": [str(p) for p in expected_shards],
         }
     else:
+        guard.check_and_maybe_exit({"completed_runs": completed_runs, "stage": "before_teacher_shards"})
+        teacher_bsz = max(1, (8 * 512) // corpus_seq_len)
         print(
-            f"[stage5.2] Loading {model_id} BF16 teacher on CPU to build {needed_seqs * CORPUS_SEQ_LEN:,} tokens "
-            f"({n_needed_shards} shards) of Top-{args.top_k}+tail sparse logits ...",
+            f"[stage5.2] Loading {model_id} BF16 teacher on CPU to build {needed_seqs * corpus_seq_len:,} tokens "
+            f"({n_needed_shards} shards, seq_len={corpus_seq_len}, batch_sz={teacher_bsz}) of Top-{args.top_k}+tail sparse logits ...",
             flush=True,
         )
         ref_cpu = AutoModelForCausalLM.from_pretrained(snap_path, dtype=torch.bfloat16)
@@ -679,39 +773,41 @@ def run_stage5_2_model(
             val_tokens=val_tokens,
             shard_dir=shard_dir,
             top_k=int(args.top_k),
-            shard_seqs=SHARD_SEQS,
+            shard_seqs=shard_seqs,
             device=device,
             layer_stream=is_7b,
-            batch_sz=8,
+            batch_sz=teacher_bsz,
         )
         del ref_cpu
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        guard.save_resume_state({"completed_runs": completed_runs, "teacher_shards_ready": n_needed_shards})
     if args.prepare_teacher_only:
+        guard.save_resume_state({"completed_runs": completed_runs, "teacher_shards_ready": n_needed_shards}, status="completed")
         return
 
     # Optional 7B Peak VRAM & Throughput Probe
     if args.probe_7b_vram:
         probe_run = run_list[0]
         rcfg = catalog[probe_run]
-        base_ckpt_dir = CKPT_ROOT / model_slug / str(rcfg["base_ckpt_run"])
+        base_ckpt_dir = base_ckpt_root / model_slug / str(rcfg["base_ckpt_run"])
         print(f"\n[stage5.2-probe] Peak VRAM & speed probe ({args.qat_mode}) on {model_slug}/{probe_run} ...", flush=True)
         q_model, _ = _load_ckpt_lean(snap_path, base_ckpt_dir, device=device)
         rot_tensors = _read_rotation_tensors_from_ckpt(base_ckpt_dir)
-        folded_sd = _load_folded_state_dict_cpu(model_slug) if str(args.qat_mode) == "e2e_group_ste" else None
+        folded_sd = _load_folded_state_dict_cpu(model_slug, cache_root=cache_root) if str(args.qat_mode) == "e2e_group_ste" else None
         stream = SparseTeacherShardStream(
             shard_paths=[Path(p) for p in teacher_meta["shard_paths"]],
             val_path=Path(teacher_meta["val_path"]),
         )
-        bs = int(args.microbatch or rcfg["default_microbatch"])
-        ga = int(args.grad_accum or rcfg["default_grad_accum"])
+        bs = int(args.microbatch or (1 if (is_7b and corpus_seq_len >= 1024) else rcfg["default_microbatch"]))
+        ga = int(args.grad_accum or (4 if (is_7b and corpus_seq_len >= 1024) else rcfg["default_grad_accum"]))
         p_steps = 18 if str(args.qat_mode) == "e2e_group_ste" else 10
         p_cfg = PackedQATConfig(
-            total_tokens=p_steps * bs * ga * CORPUS_SEQ_LEN,
+            total_tokens=p_steps * bs * ga * corpus_seq_len,
             microbatch_size=bs,
             grad_accum=ga,
-            seq_len=CORPUS_SEQ_LEN,
+            seq_len=corpus_seq_len,
             qat_mode=str(args.qat_mode),
             lr_scales=float(args.lr_scales) * float(rcfg["lr_mult"]),
             lr_norms=float(args.lr_norms) * float(rcfg["lr_mult"]),
@@ -732,12 +828,12 @@ def run_stage5_2_model(
             sd_alpha_fallback=float(args.sd_alpha_fallback),
             sd_cd_iters=int(args.sd_cd_iters),
             hessian_seqs=8,
-            hessian_cache_dir=str(TEACHER_CACHE_ROOT / "_lchol_tmp"),
+            hessian_cache_dir=str(teacher_cache_root / "_lchol_tmp"),
             train_codebook=bool(rcfg["train_codebook"]),
             train_gammas=bool(rcfg["train_gammas"]),
             scale_anchor_wd=float(args.scale_anchor_wd),
             val_every=4,
-            val_max_seqs=16,
+            val_max_seqs=min(16, int(val_tokens.shape[0])),
             lm_head_chunk_tokens=int(args.lm_head_chunk_tokens),
         )
         res = run_packed_sparse_qat(
@@ -753,7 +849,7 @@ def run_stage5_2_model(
         del folded_sd
         parity = verify_packed_vs_dense_parity(q_model, layer_idx=0, dtype=torch.float32)
         print(
-            f"[stage5.2-probe] RESULT mode={p_cfg.qat_mode} bs={bs}x{ga}x{CORPUS_SEQ_LEN} "
+            f"[stage5.2-probe] RESULT mode={p_cfg.qat_mode} bs={bs}x{ga}x{corpus_seq_len} "
             f"grp={p_cfg.pv_group_layers} lr_u={p_cfg.e2e_ste_lr_u:.1e}: "
             f"peak_vram={res['peak_vram_gib']:.2f} GiB | {res['tokens_per_sec']:.0f} tok/s "
             f"| val_kl {res['val_kl_start']:.4f}->{res['val_kl_end']:.4f} "
@@ -768,13 +864,22 @@ def run_stage5_2_model(
         return
 
     # Load full-split zero-shot items & FP16 reference flags for exact Stage 5.1 apples-to-apples evaluation
-    task_items = {
-        "lambada": load_zero_shot_items("lambada", max_items=1000, seed=SEED),
-        "piqa": load_zero_shot_items("piqa", max_items=None, seed=SEED),
-        "arc_easy": load_zero_shot_items("arc_easy", max_items=None, seed=SEED),
-        "hellaswag": load_zero_shot_items("hellaswag", max_items=1000, seed=SEED),
-    }
-    ref_flags_path = STAGE5_ROOT / model_slug / "_ref_zs_flags.json"
+    if args.mcq_5:
+        task_items = {
+            "arc_easy": load_zero_shot_items("arc_easy", max_items=None, seed=SEED),
+            "arc_challenge": load_zero_shot_items("arc_challenge", max_items=None, seed=SEED),
+            "hellaswag": load_zero_shot_items("hellaswag", max_items=1000, seed=SEED),
+            "piqa": load_zero_shot_items("piqa", max_items=None, seed=SEED),
+            "winogrande": load_zero_shot_items("winogrande", max_items=None, seed=SEED),
+        }
+    else:
+        task_items = {
+            "lambada": load_zero_shot_items("lambada", max_items=1000, seed=SEED),
+            "piqa": load_zero_shot_items("piqa", max_items=None, seed=SEED),
+            "arc_easy": load_zero_shot_items("arc_easy", max_items=None, seed=SEED),
+            "hellaswag": load_zero_shot_items("hellaswag", max_items=1000, seed=SEED),
+        }
+    ref_flags_path = (base_ckpt_root.parent / model_slug / "_ref_zs_flags.json") if args.base_ckpt_root else (STAGE5_ROOT / model_slug / "_ref_zs_flags.json")
     ref_zs_flags: dict[str, list[bool]] | None = None
     if ref_flags_path.exists():
         raw_fl = json.loads(ref_flags_path.read_text(encoding="utf-8"))
@@ -783,11 +888,14 @@ def run_stage5_2_model(
             ref_zs_flags = None
 
     for run_id in run_list:
+        guard.check_and_maybe_exit({"completed_runs": completed_runs, "next_run": run_id})
         rcfg = catalog[run_id]
         out_json = out_dir / f"{run_id}.json"
-        ckpt_dir = CKPT_ROOT / model_slug / run_id
+        ckpt_dir = ckpt_out_root / model_slug / run_id
         if out_json.exists() and (ckpt_dir / "manifest.json").exists() and not args.force:
             print(f"[skip] {model_slug}/{run_id} already completed", flush=True)
+            if run_id not in completed_runs:
+                completed_runs.append(run_id)
             continue
 
         t_run = time.perf_counter()
@@ -812,7 +920,7 @@ def run_stage5_2_model(
                 device=device,
             )
         else:
-            base_ckpt_dir = CKPT_ROOT / model_slug / str(rcfg["base_ckpt_run"])
+            base_ckpt_dir = base_ckpt_root / model_slug / str(rcfg["base_ckpt_run"])
             if not (base_ckpt_dir / "manifest.json").exists():
                 raise FileNotFoundError(f"Missing Stage 5.1 base checkpoint: {base_ckpt_dir}")
             print(f"[stage5.2] Warm-starting from Stage 5.1 checkpoint: {base_ckpt_dir}", flush=True)
@@ -825,13 +933,14 @@ def run_stage5_2_model(
         # 2. Run Stage 5.2 QAT (default: `e2e_group_ste` LDLQ-Anchored Direct E2E Group STE + Global FP8 P-Polish)
         n_tokens = int(args.tokens or rcfg["default_tokens"])
         lr_m = float(rcfg["lr_mult"])
-        bs = int(args.microbatch or rcfg["default_microbatch"])
-        ga = int(args.grad_accum or rcfg["default_grad_accum"])
+        bs = int(args.microbatch or (1 if (is_7b and corpus_seq_len >= 1024) else rcfg["default_microbatch"]))
+        ga = int(args.grad_accum or (4 if (is_7b and corpus_seq_len >= 1024) else rcfg["default_grad_accum"]))
+        resume_pt_file = teacher_cache_root / f"_resume_{model_slug}_{run_id}_{guard.semantic_lineage_sha256[:8]}.pt"
         qat_cfg = PackedQATConfig(
             total_tokens=n_tokens,
             microbatch_size=bs,
             grad_accum=ga,
-            seq_len=CORPUS_SEQ_LEN,
+            seq_len=corpus_seq_len,
             qat_mode=str(args.qat_mode),
             lr_scales=float(args.lr_scales) * lr_m,
             lr_norms=float(args.lr_norms) * lr_m,
@@ -851,7 +960,7 @@ def run_stage5_2_model(
             sd_alpha_fallback=float(args.sd_alpha_fallback),
             sd_cd_iters=int(args.sd_cd_iters),
             hessian_seqs=int(args.hessian_seqs),
-            hessian_cache_dir=str(TEACHER_CACHE_ROOT / "_lchol_tmp"),
+            hessian_cache_dir=str(teacher_cache_root / "_lchol_tmp"),
             lr_latent=float(args.lr_latent) * lr_m,
             kl_weight=float(args.kl_weight),
             ce_weight=float(args.ce_weight),
@@ -867,21 +976,32 @@ def run_stage5_2_model(
             scale_anchor_wd=float(args.scale_anchor_wd),
             latent_proximal_wd=float(args.latent_proximal_wd),
             val_every=int(args.val_every),
-            val_max_seqs=int(args.val_max_seqs),
+            val_max_seqs=min(int(args.val_max_seqs), int(val_tokens.shape[0])),
             lm_head_chunk_tokens=int(args.lm_head_chunk_tokens),
-            resume_ckpt_path=str(TEACHER_CACHE_ROOT / f"_resume_{model_slug}_{run_id}.pt"),
+            resume_ckpt_path=str(resume_pt_file),
         )
 
         # Pick only the shard paths covering this run cleanly (wrapping if needed)
         n_sh_need = min(
             len(teacher_meta["shard_paths"]),
-            max(1, (n_tokens + SHARD_SEQS * CORPUS_SEQ_LEN - 1) // (SHARD_SEQS * CORPUS_SEQ_LEN)),
+            max(1, (n_tokens + shard_seqs * corpus_seq_len - 1) // (shard_seqs * corpus_seq_len)),
         )
         stream = SparseTeacherShardStream(
             shard_paths=[Path(p) for p in teacher_meta["shard_paths"][:n_sh_need]],
             val_path=Path(teacher_meta["val_path"]),
         )
-        folded_sd = _load_folded_state_dict_cpu(model_slug) if str(args.qat_mode) == "e2e_group_ste" else None
+        folded_sd = _load_folded_state_dict_cpu(model_slug, cache_root=cache_root) if str(args.qat_mode) == "e2e_group_ste" else None
+
+        def _stop_cb() -> str | None:
+            r = guard.stop_reason()
+            if r is not None:
+                guard.save_resume_state(
+                    {"completed_runs": completed_runs, "active_run": run_id, "resume_pt": str(resume_pt_file)},
+                    status="paused_budget_or_stop",
+                    reason=r,
+                )
+            return r
+
         qat_metrics = run_packed_sparse_qat(
             q_model,
             stream,
@@ -890,6 +1010,7 @@ def run_stage5_2_model(
             folded_state_dict=folded_sd,
             cayley_r1=rot_tensors["cayley_r1"],
             cayley_r2=rot_tensors["cayley_r2"],
+            stop_check_fn=_stop_cb,
         )
         stream.close()
         del folded_sd
@@ -977,17 +1098,24 @@ def run_stage5_2_model(
                 else None
             ),
             "corpus_audit_sha256": corpus_audit["train_tokens_sha256"],
-            "corpus_overlap_32tok": corpus_audit["overlap_32tok_verified"]["total_exact_overlaps"],
-            "checkpoint_dir": str(ckpt_dir.relative_to(REPO_ROOT)).replace("\\", "/"),
+            "corpus_overlap_32tok": (
+                corpus_audit["decontamination_verified"]["base_32tok_overlaps"]
+                if "decontamination_verified" in corpus_audit
+                else corpus_audit["overlap_32tok_verified"]["total_exact_overlaps"]
+            ),
+            "semantic_lineage_sha256": guard.semantic_lineage_sha256,
+            "checkpoint_dir": str(ckpt_dir.relative_to(REPO_ROOT)).replace("\\", "/") if ckpt_dir.is_relative_to(REPO_ROOT) else str(ckpt_dir),
             "has_cayley_r2": bool(manifest["rotations"]["has_cayley_r2"]),
             "manifest_sha256": manifest_sha,
             "eval_wall_s": ev["eval_wall_s"],
             "total_wall_s": round(time.perf_counter() - t_run, 2),
         }
         _atomic_write_json(out_json, record)
-        resume_ckpt_file = TEACHER_CACHE_ROOT / f"_resume_{model_slug}_{run_id}.pt"
-        if resume_ckpt_file.exists():
-            resume_ckpt_file.unlink(missing_ok=True)
+        if resume_pt_file.exists():
+            resume_pt_file.unlink(missing_ok=True)
+        if run_id not in completed_runs:
+            completed_runs.append(run_id)
+        guard.save_resume_state({"completed_runs": completed_runs})
 
         print(
             f"\n[stage5.2 DONE] {model_slug}/{run_id}: "
@@ -1007,6 +1135,10 @@ def run_stage5_2_model(
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+    holdout_sha_after = sha256_file(RESULTS_ROOT / ".holdout_manifest.json")
+    assert holdout_sha_after == holdout_sha_before, "Read-only results/.holdout_manifest.json mutated!"
+    guard.save_resume_state({"completed_runs": completed_runs}, status="completed")
 
 
 def _load_json_if_exists(p: Path) -> dict[str, Any] | None:
@@ -1188,6 +1320,14 @@ def build_stage5_2_scorecard() -> Path:
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Stage 5.2 Sparse-Logit Multi-Million-Token Packed STE-QAT Frontier")
     ap.add_argument("--models", nargs="+", default=["Qwen/Qwen2.5-3B", "Qwen/Qwen2.5-7B"])
+    ap.add_argument("--model-id", type=str, default=None, help="Single model ID override (e.g. Qwen/Qwen2.5-7B-Instruct)")
+    ap.add_argument("--corpus-dir", type=Path, default=None, help="Optional sealed 50/50 Hybrid corpus directory")
+    ap.add_argument("--out-dir", type=Path, default=None, help="Optional QAT output root directory")
+    ap.add_argument("--base-ckpt-root", type=Path, default=None, help="Optional Stage 5.1 checkpoint root")
+    ap.add_argument("--cache-root", type=Path, default=None, help="Optional cache root override")
+    ap.add_argument("--teacher-dir", type=Path, default=None, help="Optional explicit Top-K teacher shard directory")
+    ap.add_argument("--all-teacher-shards", action="store_true", help="Extract all corpus shards into teacher-dir")
+    ap.add_argument("--mcq-5", action="store_true", help="Evaluate 5-task 0-shot MCQ (ARC-E/ARC-C/HellaSwag/PIQA/WinoGrande)")
     ap.add_argument("--runs", nargs="+", default=None)
     ap.add_argument("--tokens", type=int, default=None, help="Override tokens trained per run")
     ap.add_argument("--top-k", type=int, default=128)
@@ -1232,6 +1372,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--scorecard-only", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--device", default="cuda")
+    add_anytime_args(ap)
     return ap.parse_args()
 
 
@@ -1241,10 +1382,11 @@ def main() -> None:
         build_stage5_2_scorecard()
         return
 
-    for model_id in args.models:
+    model_ids = [args.model_id] if args.model_id else list(args.models)
+    for model_id in model_ids:
         run_stage5_2_model(model_id=model_id, runs=args.runs, args=args)
 
-    if not args.prepare_corpus_only and not args.prepare_teacher_only and not args.probe_7b_vram:
+    if args.out_dir is None and not args.prepare_corpus_only and not args.prepare_teacher_only and not args.probe_7b_vram:
         build_stage5_2_scorecard()
 
 

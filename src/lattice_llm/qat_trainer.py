@@ -4301,6 +4301,7 @@ def _run_e2e_group_ste_qat(
     folded_state_dict: dict[str, torch.Tensor] | None = None,
     cayley_r1: torch.Tensor | None = None,
     cayley_r2: torch.Tensor | None = None,
+    stop_check_fn: Callable[[], str | None] | None = None,
 ) -> dict[str, Any]:
     """Stage 5.2 LDLQ-Anchored Sub-Cell Direct E2E Group STE + Global FP8-STE P-Polish (`e2e_group_ste`).
 
@@ -5019,9 +5020,17 @@ def _run_e2e_group_ste_qat(
             _maybe_heartbeat(msg)
             if ((g_idx + 1) % 4 == 0) or (g_idx == n_groups - 1):
                 _save_resume_ckpt("group_done", g_idx + 1)
+            if stop_check_fn is not None:
+                stop_r = stop_check_fn()
+                if stop_r is not None:
+                    _save_resume_ckpt("group_done", g_idx + 1)
+                    raise SystemExit(3)
 
         # Phase 2: Global FP8-STE P-Polish across all L layers (+ codebook/gammas + exact FP8 scale lock!)
         if n_p_final > 0 and resume_stage != "p_final_done":
+            if stop_check_fn is not None and stop_check_fn() is not None:
+                _save_resume_ckpt("group_done", n_groups)
+                raise SystemExit(3)
             _run_global_p_phase("P_final", n_p_final, lr_mult=0.85, use_fp8_ste=True)
             _save_resume_ckpt("p_final_done", n_groups)
 
@@ -5101,6 +5110,7 @@ def run_packed_sparse_qat(
     folded_state_dict: dict[str, torch.Tensor] | None = None,
     cayley_r1: torch.Tensor | None = None,
     cayley_r2: torch.Tensor | None = None,
+    stop_check_fn: Callable[[], str | None] | None = None,
 ) -> dict[str, Any]:
     """Run Stage 5.2 Multi-Million-Token Packed Sparse-Logit QAT (`e2e_group_ste`, `group_pv_sd_ldlq`, `pv_sd_ldlq`, or `adafactor_ste`)."""
     if cfg.qat_mode == "e2e_group_ste":
@@ -5113,6 +5123,7 @@ def run_packed_sparse_qat(
             folded_state_dict=folded_state_dict,
             cayley_r1=cayley_r1,
             cayley_r2=cayley_r2,
+            stop_check_fn=stop_check_fn,
         )
     if cfg.qat_mode == "group_pv_sd_ldlq":
         return _run_group_pv_sd_ldlq_qat(

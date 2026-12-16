@@ -1,34 +1,74 @@
 % ============================================================================
-% jdendres-report.sty — Independent Editorial Technical Report Style
+% jdendres-report.sty — Independent Editorial Technical Report Style (v3.0)
+% Nature / Nature Methods x Google AI-Era 2026 (Antigravity / Google Rainbow)
 % Author: Jordan D. Endres (https://jordanendres.com)
+%
+% Key v3.0 Visual & Editorial Upgrades (grounded in Nature Methods &
+% Nature Reviews Artwork Guide + Google AI-Era 2026 optical minimalism):
+%   - Smooth continuous Google Rainbow optical crown (PGF horizontal shading)
+%   - Asymmetric 30/70 Page-1 editorial masthead (53 mm Provenance & Verification
+%     Rail + 124 mm Author & calm regular-weight serif Abstract standfirst)
+%   - Superscript blue numeric citations (natbib super,comma,sort&compress)
+%     with crisp Nature-style "1. Author..." numbered references in [nature] mode
+%   - Balanced 2-column figure captions (\jdcaptiontwo) + closing hairline rule
+%   - Cool-minimalist Google AI-Era theorem, epistemic & callout surfaces
+%     (zero warm-beige/clay boxes; geometric epistemic markers)
+%   - Dedicated Methods hierarchy (\methodssection, \methodssub run-in,
+%     jdreportingcard, peer-level Data/Code availability, Extended Data)
+%   - Mandatory Google LLC / Google DeepMind / Alphabet Inc. & Springer Nature /
+%     Nature Portfolio non-affiliation footer on Page 1.
+%
 % Engine: 100% compatible with both arXiv pdfLaTeX (TeX Live) and Tectonic/XeTeX.
 % ============================================================================
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{jdendres-report}[2026/12/14 v1.2 Independent Editorial Technical Report]
+\ProvidesPackage{jdendres-report}[2026/12/16 v3.0 Nature Methods x Google AI-Era Editorial Report]
 
 \RequirePackage{iftex}
+\RequirePackage{kvoptions}
+\SetupKeyvalOptions{family=jd,prefix=jd@}
+\DeclareBoolOption[false]{nature}
+\DeclareBoolOption[false]{brackets}
+\ProcessKeyvalOptions*
 
-% --- Core layout & geometry (airy single-column monograph measure: 6.66 in) ---
-\RequirePackage[
-  letterpaper,
-  top=0.80in,
-  bottom=0.82in,
-  left=0.92in,
-  right=0.92in,
-  headheight=14pt,
-  headsep=18pt,
-  footskip=24pt
-]{geometry}
+% --- Physical Nature Print Dimensions (183mm = 89mm + 5mm gutter + 89mm) ---
+\newlength{\naturecolwidth}\setlength{\naturecolwidth}{89mm}
+\newlength{\naturemidwidth}\setlength{\naturemidwidth}{120mm}
+\newlength{\naturefullwidth}\setlength{\naturefullwidth}{183mm}
 
-% --- Math & Dual-Engine Typography (XCharter serif body + FiraSans headings + FiraMono code) ---
-\RequirePackage{amsmath,amsthm,mathtools}
+% --- Core layout & geometry ---
+\ifjd@nature
+  \RequirePackage[
+    letterpaper,
+    textwidth=183mm,
+    top=16.5mm,
+    bottom=20mm,
+    columnsep=5mm,
+    headheight=13pt,
+    headsep=6mm,
+    footskip=10.5mm
+  ]{geometry}
+\else
+  \RequirePackage[
+    letterpaper,
+    top=0.80in,
+    bottom=0.84in,
+    left=0.92in,
+    right=0.92in,
+    headheight=14pt,
+    headsep=18pt,
+    footskip=24pt
+  ]{geometry}
+\fi
+
+% --- Math & Dual-Engine Typography (XCharter serif + FiraSans + FiraMono) ---
+\RequirePackage{amsmath,amsthm,amssymb,mathtools}
 \ifPDFTeX
   \RequirePackage[T1]{fontenc}
   \RequirePackage[utf8]{inputenc}
   \RequirePackage{XCharter}
   \RequirePackage[xcharter,vvarbb]{newtxmath}
-  \RequirePackage[scaled=0.90,lining,tabular]{FiraSans}
-  \RequirePackage[scaled=0.84]{FiraMono}
+  \RequirePackage[scaled=0.89,lining,tabular]{FiraSans}
+  \RequirePackage[scaled=0.83]{FiraMono}
 \else
   \RequirePackage[T1]{fontenc}
   \RequirePackage[type1]{XCharter}
@@ -43,18 +83,19 @@
       SmallCapsFeatures={Letters=SmallCaps}
     ]%
     \setsansfont{FiraSans-Regular.otf}[
-      Scale=0.90,
+      Scale=0.89,
       BoldFont=FiraSans-Bold.otf,
       ItalicFont=FiraSans-Italic.otf,
       BoldItalicFont=FiraSans-BoldItalic.otf
     ]%
     \setmonofont{FiraMono-Regular.otf}[
-      Scale=0.84,
+      Scale=0.83,
       BoldFont=FiraMono-Bold.otf,
       AutoFakeSlant=0.16
     ]%
   }
 \fi
+
 \RequirePackage{microtype}
 \RequirePackage{graphicx}
 \RequirePackage{booktabs}
@@ -67,83 +108,189 @@
 \RequirePackage[most]{tcolorbox}
 \RequirePackage{caption}
 \RequirePackage{float}
+\RequirePackage{multicol}
+\RequirePackage{balance}
 
-% --- Editorial Technical Report Palette ---
-\definecolor{GRInk}{HTML}{18191D}        % Display titles & H1/H2
-\definecolor{GRBody}{HTML}{212226}       % Crisp charcoal body ink
-\definecolor{GRSlate}{HTML}{5F6368}      % Muted H3, captions, chrome
-\definecolor{GRMuted}{HTML}{80868B}      % Hairlines & metadata
-\definecolor{GRBorder}{HTML}{E1E6EC}     % Card borders & dividers
-\definecolor{GRMist}{HTML}{F8F9FC}       % Clean cool surface
-\definecolor{GRPill}{HTML}{EFF2F7}       % Table headers & pills
-\definecolor{GRBlue}{HTML}{1A73E8}       % Primary accent blue
-\definecolor{GRBlueDeep}{HTML}{174EA6}   % Deep link / citation blue
-\definecolor{GRBlueSoft}{HTML}{E8F0FE}   % Subtle blue wash
-\definecolor{GRGreen}{HTML}{188038}      % Emerald (certified / verified)
-\definecolor{GRYellow}{HTML}{F9AB00}     % Amber (spectrum accent)
-\definecolor{GRRed}{HTML}{D93025}        % Coral/Red (spectrum accent)
-\definecolor{AnthroClay}{HTML}{C6613F}   % Warm clay (honest boundaries / callouts)
-\definecolor{AnthroIvory}{HTML}{FAF9F5}  % Editorial warm ivory surface
-\definecolor{AnthroOat}{HTML}{E3DACC}    % Warm stone hairline
+% --- Superscript Blue Numeric Citations in [nature] mode (Nature Methods style) ---
+\ifjd@nature
+  \ifjd@brackets
+    \RequirePackage[numbers,sort&compress]{natbib}
+  \else
+    \RequirePackage[super,comma,sort&compress,numbers]{natbib}
+    \renewcommand{\bibnumfmt}[1]{{\sffamily\bfseries\color{GRSlate}#1.}\enspace}
+    \setlength{\bibsep}{2.2pt plus 0.5pt}
+  \fi
+\fi
 
-% --- Hyperref (subtle authoritative deep blue links) ---
+% --- Unified Nature x Google AI-Era 2026 Antigravity / Google Rainbow Palette ---
+% Canonical AG* print tokens (WCAG >= 5.7, APCA |Lc| >= 70, Vienot CVD >= 4.8)
+\definecolor{AGBlue}{HTML}{2980FF}          % Electric Azure accent
+\definecolor{AGBlueInk}{HTML}{1557C9}       % Deep print link / primary ink
+\definecolor{AGBlueSoft}{HTML}{EBF3FF}      % Luminous blue whisper wash
+\definecolor{AGGreen}{HTML}{17C376}         % Luminous Emerald accent
+\definecolor{AGGreenInk}{HTML}{0B6B3A}      % Certified emerald print ink
+\definecolor{AGGreenSoft}{HTML}{E8F8F0}     % Certified whisper wash
+\definecolor{AGGold}{HTML}{F4AE10}          % Sunlit Amber-Gold accent
+\definecolor{AGGoldInk}{HTML}{7A4A00}       % Probabilistic / boundary print ink
+\definecolor{AGGoldSoft}{HTML}{FFF6DA}      % Sunlit gold wash
+\definecolor{AGViolet}{HTML}{7C4DFF}        % Antigravity Periwinkle-Violet
+\definecolor{AGVioletInk}{HTML}{4C35C4}     % Speculative violet print ink
+\definecolor{AGVioletSoft}{HTML}{F2EFFF}    % Violet wash
+\definecolor{AGCoral}{HTML}{FA4D40}         % Vibrant Google Coral-Red
+\definecolor{AGCoralInk}{HTML}{B41C2E}      % Threshold / obstruction ink
+\definecolor{AGCoralSoft}{HTML}{FFECEE}     % Coral wash
+
+% Architectural Achromatic Neutrals (95% calm white/cool-slate ground)
+\definecolor{GRInk}{HTML}{121317}           % Display titles, headings & primary figure type
+\definecolor{GRBody}{HTML}{1F2126}          % Crisp charcoal body ink
+\definecolor{GRSlate}{HTML}{525864}         % Muted metadata, captions & chrome
+\definecolor{GRMuted}{HTML}{7A8290}         % Whisper dividers & secondary labels
+\definecolor{GRBorder}{HTML}{DCE2EC}        % Crisp cool hairlines
+\definecolor{GRMist}{HTML}{F7F9FC}          % Cool gallery paper tint
+\definecolor{GRPill}{HTML}{F1F5FB}          % Table header subtle wash
+\definecolor{GRBlue}{HTML}{1557C9}          % Primary print azure
+\definecolor{GRBlueDeep}{HTML}{0E3D91}      % Deep citation / heading azure
+\definecolor{GRBlueSoft}{HTML}{EBF3FF}      % Luminous blue wash
+\definecolor{GRGreen}{HTML}{0B6B3A}         % Certified emerald print ink
+\definecolor{GRYellow}{HTML}{F4AE10}        % Sunlit gold spectrum accent
+\definecolor{GRRed}{HTML}{B41C2E}           % Deep coral-red print ink
+\definecolor{GRViolet}{HTML}{4C35C4}        % Speculative violet print ink
+% Legacy aliases remapped cleanly to Google AI-Era cool-minimalist surfaces (zero beige!)
+\definecolor{AnthroClay}{HTML}{7A4A00}      % Remapped -> AGGoldInk (honest regime boundaries)
+\definecolor{AnthroIvory}{HTML}{F7F9FC}     % Remapped -> GRMist (cool gallery paper tint)
+\definecolor{AnthroOat}{HTML}{DCE2EC}       % Remapped -> GRBorder (cool hairline)
+
+% --- Smooth Continuous Google Rainbow Optical Bar (exact 0..100% dual-engine TikZ) ---
+\newcommand{\jdRainbowRule}[2][\textwidth]{%
+  \noindent\begin{tikzpicture}[baseline=0pt,x=#1,y=1pt]%
+    \shade[left color=AGBlue,right color=AGGreen] (0,0) rectangle (0.28,#2);%
+    \shade[left color=AGGreen,right color=AGGold] (0.28,0) rectangle (0.56,#2);%
+    \shade[left color=AGGold,right color=AGCoral] (0.56,0) rectangle (0.80,#2);%
+    \shade[left color=AGCoral,right color=AGViolet] (0.80,0) rectangle (1.0,#2);%
+  \end{tikzpicture}%
+}
+
+% --- Hyperref (clean Nature-inspired deep azure links & citations) ---
 \RequirePackage[
   colorlinks=true,
-  linkcolor=GRBlueDeep,
-  citecolor=GRBlueDeep,
-  urlcolor=GRBlueDeep,
+  linkcolor=AGBlueInk,
+  citecolor=AGBlueInk,
+  urlcolor=AGBlueInk,
   pdfborder={0 0 0}
 ]{hyperref}
 
-% --- Editorial reading rhythm (single-column cadence + clean line breaking) ---
+% --- Editorial reading rhythm ---
 \color{GRBody}
-\linespread{1.14}
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{5pt plus 1.5pt minus 1pt}
+\ifjd@nature
+  \linespread{1.055}
+  \setlength{\parindent}{1.05em}
+  \setlength{\parskip}{0pt plus 0.5pt}
+  \setlist{leftmargin=1.35em,itemsep=1.8pt,topsep=2.2pt,parsep=0.4pt}
+\else
+  \linespread{1.14}
+  \setlength{\parindent}{0pt}
+  \setlength{\parskip}{5pt plus 1.5pt minus 1pt}
+  \setlist{leftmargin=1.5em,itemsep=2.5pt,topsep=3pt,parsep=1pt}
+\fi
 \setlength{\emergencystretch}{1.8em}
 \tolerance=1200
 \raggedbottom
-\setlist{leftmargin=1.5em,itemsep=2.5pt,topsep=3pt,parsep=1pt}
 
-% --- Crisp table defaults ---
-\renewcommand{\arraystretch}{1.20}
-\setlength{\tabcolsep}{5.5pt}
+% --- Crisp Nature-grade booktabs table defaults (zero vertical rules) ---
+\renewcommand{\arraystretch}{1.19}
+\ifjd@nature
+  \setlength{\tabcolsep}{4.2pt}
+\else
+  \setlength{\tabcolsep}{5.5pt}
+\fi
 \newcommand{\jdheadrow}{\rowcolor{GRPill}}
+\newcommand{\jdbestrow}{\rowcolor{AGGreenSoft!45!white}}
 
-% --- Editorial Captions ([Figure N] / [Table N] bold sans lead-in) ---
+% --- Nature Signature Captions: "Fig. 1 | Bold title. Description." ---
+\DeclareCaptionLabelSeparator{jdnatpipe}{\enspace{\color{GRMuted}|}\enspace}
 \captionsetup{
-  font={small,color=GRBody},
+  font={footnotesize,sf,color=GRBody},
   labelfont={sf,bf,color=GRInk},
-  labelsep=period,
-  skip=7pt,
+  labelsep=jdnatpipe,
+  skip=6pt,
   justification=raggedright,
   singlelinecheck=false
 }
+\renewcommand{\figurename}{Fig.}
+\renewcommand{\tablename}{Table}
 
-% --- Section Heading Hierarchy (Sans H1/H2 + Muted H3) ---
-\titleformat{\section}
-  {\sffamily\fontsize{13.2}{16.5}\selectfont\bfseries\color{GRInk}}
-  {\color{GRBlue}\thesection}{0.65em}{}
-\titlespacing*{\section}{0pt}{16pt plus 4pt minus 2pt}{5.5pt plus 1pt}
+% --- Nature Methods Balanced 2-Column Figure Caption + Closing Hairline ---
+% Use inside figure* right before \label{fig:...} for authentic 2-column captions.
+\newcommand{\jdcaptiontwo}[2]{%
+  \refstepcounter{figure}%
+  \vspace{5pt}%
+  \begingroup
+    \setlength{\columnsep}{5mm}%
+    \setlength{\multicolsep}{0pt}%
+    \begin{multicols}{2}%
+      \noindent\raggedright\sffamily\fontsize{7.7}{9.8}\selectfont\color{GRBody}%
+      {\bfseries\color{GRInk}\figurename~\thefigure\enspace{\mdseries\color{GRMuted}|}\enspace#1}\enspace#2\par%
+    \end{multicols}%
+  \endgroup
+  \vspace{4.5pt}%
+  \noindent{\color{GRBorder}\rule{\textwidth}{0.45pt}}%
+  \vspace{-4pt}%
+}
 
-\titleformat{\subsection}
-  {\sffamily\fontsize{11.0}{14.2}\selectfont\bfseries\color{GRInk}}
-  {\color{GRSlate}\thesubsection}{0.55em}{}
-\titlespacing*{\subsection}{0pt}{12pt plus 3pt minus 1pt}{3.5pt plus 1pt}
+\newcommand{\jdsinglecaption}[2]{%
+  \refstepcounter{figure}%
+  \vspace{4.5pt}%
+  \noindent\begin{minipage}{\columnwidth}%
+    \raggedright\sffamily\fontsize{7.7}{9.8}\selectfont\color{GRBody}%
+    {\bfseries\color{GRInk}\figurename~\thefigure\enspace{\mdseries\color{GRMuted}|}\enspace#1}\enspace#2\par%
+    \vspace{4pt}%
+    {\color{GRBorder}\rule{\columnwidth}{0.45pt}}%
+  \end{minipage}%
+  \vspace{-3pt}%
+}
 
-\titleformat{\subsubsection}
-  {\sffamily\fontsize{10.0}{13.2}\selectfont\bfseries\color{GRSlate}}
-  {\thesubsubsection}{0.5em}{}
-\titlespacing*{\subsubsection}{0pt}{9pt plus 2pt minus 1pt}{3pt plus 1pt}
+% --- Section Heading Hierarchy ---
+\ifjd@nature
+  \setcounter{secnumdepth}{0}
+  \titleformat{\section}
+    {\sffamily\fontsize{10.8}{13.2}\selectfont\bfseries\color{GRInk}}
+    {}{0pt}{}
+  \titlespacing*{\section}{0pt}{10.5pt plus 2.5pt minus 1.5pt}{3pt plus 0.8pt}
+
+  \titleformat{\subsection}
+    {\sffamily\fontsize{9.4}{11.8}\selectfont\bfseries\color{GRSlate}}
+    {}{0pt}{}
+  \titlespacing*{\subsection}{0pt}{8pt plus 2pt minus 1pt}{2pt plus 0.5pt}
+
+  \titleformat{\subsubsection}
+    {\sffamily\fontsize{8.8}{11.0}\selectfont\bfseries\color{GRSlate}}
+    {}{0pt}{}
+  \titlespacing*{\subsubsection}{0pt}{6.5pt plus 1.5pt minus 1pt}{1.5pt plus 0.5pt}
+\else
+  \titleformat{\section}
+    {\sffamily\fontsize{13.0}{16.2}\selectfont\bfseries\color{GRInk}}
+    {\color{GRBlue}\thesection}{0.65em}{}
+  \titlespacing*{\section}{0pt}{16pt plus 4pt minus 2pt}{5.5pt plus 1pt}
+
+  \titleformat{\subsection}
+    {\sffamily\fontsize{10.8}{14.0}\selectfont\bfseries\color{GRInk}}
+    {\color{GRSlate}\thesubsection}{0.55em}{}
+  \titlespacing*{\subsection}{0pt}{12pt plus 3pt minus 1pt}{3.5pt plus 1pt}
+
+  \titleformat{\subsubsection}
+    {\sffamily\fontsize{9.8}{13.0}\selectfont\bfseries\color{GRSlate}}
+    {\thesubsubsection}{0.5em}{}
+  \titlespacing*{\subsubsection}{0pt}{9pt plus 2pt minus 1pt}{3pt plus 1pt}
+\fi
 
 \titleformat{\paragraph}[runin]
-  {\sffamily\normalsize\bfseries\color{GRInk}}
+  {\sffamily\fontsize{8.8}{11.0}\selectfont\bfseries\color{GRInk}}
   {}{0pt}{}
-\titlespacing*{\paragraph}{0pt}{6.5pt plus 1.5pt minus 1pt}{0.65em}
+\titlespacing*{\paragraph}{0pt}{5.5pt plus 1.5pt minus 1pt}{0.55em}
 
-% --- Metadata storage for masthead & running chrome ---
-\newcommand{\@jdRunningTitle}{Technical Report}
-\newcommand{\@jdCategory}{TECHNICAL REPORT}
+% --- Metadata storage for Asymmetric Masthead & Running Chrome ---
+\newcommand{\@jdRunningTitle}{Research Report}
+\newcommand{\@jdCategory}{Research Article}
 \newcommand{\@jdVersion}{v1.0.0}
 \newcommand{\@jdDate}{December 2026}
 \newcommand{\@jdRepoUrl}{https://github.com/inSeas0n}
@@ -155,6 +302,10 @@
 \newcommand{\@jdOrcid}{0009-0007-1081-324X}
 \newcommand{\@jdEmail}{jdendres93@gmail.com}
 \newcommand{\@jdTitleText}{}
+\newcommand{\@jdSummaryText}{}
+\newcommand{\@jdVerifyText}{}
+\newcommand{\@jdLicenseText}{MIT / CC0-1.0 / CC-BY-4.0}
+\newcommand{\@jdMetricText}{}
 
 \newcommand{\jdRunningTitle}[1]{\renewcommand{\@jdRunningTitle}{#1}}
 \newcommand{\jdCategory}[1]{\renewcommand{\@jdCategory}{#1}}
@@ -164,109 +315,210 @@
 \newcommand{\jdDoi}[2]{\renewcommand{\@jdDoiUrl}{#1}\renewcommand{\@jdDoi}{#2}}
 \newcommand{\jdWeb}[2]{\renewcommand{\@jdWebUrl}{#1}\renewcommand{\@jdWebLabel}{#2}}
 \newcommand{\jdTitle}[1]{\renewcommand{\@jdTitleText}{#1}}
+\newcommand{\jdSummary}[1]{\renewcommand{\@jdSummaryText}{#1}}
+\newcommand{\jdVerify}[1]{\renewcommand{\@jdVerifyText}{#1}}
+\newcommand{\jdLicense}[1]{\renewcommand{\@jdLicenseText}{#1}}
+\newcommand{\jdMetric}[1]{\renewcommand{\@jdMetricText}{#1}}
 
-% --- Running Headers & Footers (minimalist footer + crisp top chrome) ---
+% --- Running Headers & Footers (Nature Methods inspired crisp blue chrome) ---
 \pagestyle{fancy}
 \fancyhf{}
-\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrulewidth}{0.45pt}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \headrulewidth\hfill}}
-\renewcommand{\footrulewidth}{0pt}
-\fancyhead[L]{\sffamily\footnotesize\color{GRSlate}\@jdRunningTitle}
-\fancyhead[R]{\sffamily\footnotesize\color{GRMuted}\@jdVersion\enspace\textperiodcentered\enspace\@jdDate}
-\fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}}
-\fancyfoot[R]{\sffamily\footnotesize\color{GRSlate}\thepage}
+\renewcommand{\footrulewidth}{0.45pt}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \footrulewidth\hfill}}
+\fancyhead[L]{\sffamily\fontsize{7.6}{9.5}\selectfont\bfseries\color{GRInk}Article\enspace{\mdseries\color{GRMuted}|}\enspace{\mdseries\color{GRSlate}\@jdRunningTitle}}
+\fancyhead[R]{\sffamily\fontsize{7.5}{9.5}\selectfont\color{AGBlueInk}%
+  \if\relax\detokenize\expandafter{\@jdDoi}\relax%
+    \href{\@jdRepoUrl}{\color{AGBlueInk}\@jdRepoLabel}%
+  \else%
+    \href{\@jdDoiUrl}{\color{AGBlueInk}https://doi.org/\@jdDoi}%
+  \fi%
+}
+\fancyfoot[L]{\sffamily\fontsize{7.6}{9.5}\selectfont\bfseries\color{AGBlueInk}\href{\@jdWebUrl}{\color{AGBlueInk}\@jdWebLabel}\enspace{\mdseries\color{GRMuted}\textperiodcentered}\enspace{\mdseries\color{GRSlate}\@jdVersion}}
+\fancyfoot[R]{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{GRInk}\thepage}
 
+% Page 1 editorial affiliation & mandatory independence footnote
 \fancypagestyle{jdplain}{
   \fancyhf{}
   \renewcommand{\headrulewidth}{0pt}
-  \renewcommand{\footrulewidth}{0.4pt}
+  \renewcommand{\footrulewidth}{0.45pt}
   \renewcommand{\footrule}{\hbox to\headwidth{\color{GRBorder}\leaders\hrule height \footrulewidth\hfill}}
-  \fancyfoot[L]{\sffamily\footnotesize\color{GRSlate}\href{\@jdWebUrl}{\color{GRSlate}\@jdWebLabel}\enspace{\color{GRMuted}\textperiodcentered}\enspace{\fontsize{7.2}{9}\selectfont\color{GRMuted}Independent research; not affiliated with or endorsed by Google LLC or Google DeepMind.}}
-  \fancyfoot[R]{\sffamily\footnotesize\color{GRSlate}\thepage}
+  \fancyfoot[L]{%
+    \sffamily\fontsize{6.8}{8.6}\selectfont\color{GRSlate}%
+    \parbox[t]{0.92\textwidth}{%
+      $^{1}$Independent Researcher, Madison, WI, USA.\enspace%
+      ORCID:\ \href{https://orcid.org/\@jdOrcid}{\color{AGBlueInk}\@jdOrcid}.\enspace%
+      e-mail:\ \href{mailto:\@jdEmail}{\color{AGBlueInk}\@jdEmail}.\enspace%
+      \href{\@jdWebUrl}{\color{AGBlueInk}\@jdWebLabel}\\
+      {\color{GRMuted}Independent research; not affiliated with or endorsed by Google LLC, Google DeepMind, Alphabet Inc., or Springer Nature / Nature Portfolio.}%
+    }%
+  }
+  \fancyfoot[R]{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{GRInk}\thepage}
 }
 
-% --- 4-Color Spectrum Hairline + Left-Aligned Editorial Masthead ---
-\newcommand{\jdMakeTitle}{%
-  \thispagestyle{jdplain}%
-  \vspace*{-0.34in}%
-  \noindent%
-  {\color{GRBlue}\rule{0.42\textwidth}{2.4pt}}%
-  {\color{GRGreen}\rule{0.20\textwidth}{2.4pt}}%
-  {\color{GRYellow}\rule{0.19\textwidth}{2.4pt}}%
-  {\color{GRRed}\rule{0.19\textwidth}{2.4pt}}%
-  \par\vspace{7pt}%
-  {\sffamily\footnotesize\bfseries\color{GRBlue}\@jdCategory}%
-  {\sffamily\footnotesize\color{GRMuted}\enspace\textperiodcentered\enspace\@jdVersion}%
+% --- Smooth Google Rainbow Crown + Asymmetric 30/70 Nature Methods Masthead ---
+\newcommand{\@jdRailSep}{\par\vspace{3.8pt}\noindent{\color{GRBorder}\rule{\linewidth}{0.4pt}}\par\vspace{3.8pt}}
+
+\newcommand{\@jdMastheadContent}{%
+  \vspace*{-4.5mm}%
+  \jdRainbowRule[\textwidth]{3.0}%
+  \par\vspace{5.5pt}%
+  \noindent{\sffamily\fontsize{8.0}{10}\selectfont\bfseries\color{GRInk}\@jdCategory}%
   \hfill%
-  {\sffamily\footnotesize\color{GRSlate}\@jdDate}%
-  \par\vspace{5pt}%
-  {\raggedright\sffamily\fontsize{17.5}{21.5}\selectfont\bfseries\color{GRInk}\@jdTitleText\par}%
-  \vspace{7pt}%
-  {\sffamily\fontsize{9.0}{12.5}\selectfont\color{GRBody}%
-    \textbf{Jordan D. Endres}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
-    {\color{GRSlate}Independent Researcher}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
-    {\color{GRSlate}ORCID:\ \href{https://orcid.org/\@jdOrcid}{\texttt{\@jdOrcid}}}\par
-    \vspace{1.5pt}%
-    \fontsize{8.4}{11.5}\selectfont\color{GRSlate}%
-    \href{mailto:\@jdEmail}{\texttt{\@jdEmail}}%
-    \enspace{\color{GRMuted}\textperiodcentered}\enspace%
-    \href{\@jdRepoUrl}{\texttt{\@jdRepoLabel}}%
-    \ifx\@jdDoi\@empty\else%
-      \enspace{\color{GRMuted}\textperiodcentered}\enspace%
-      DOI:\ \href{\@jdDoiUrl}{\texttt{\@jdDoi}}%
+  {\sffamily\fontsize{7.8}{10}\selectfont\color{AGBlueInk}%
+    \if\relax\detokenize\expandafter{\@jdDoi}\relax%
+      \href{\@jdRepoUrl}{\color{AGBlueInk}\@jdRepoLabel}%
+    \else%
+      \href{\@jdDoiUrl}{\color{AGBlueInk}https://doi.org/\@jdDoi}%
     \fi%
-    \par%
   }%
-  \vspace{6pt}%
-  \noindent{\color{GRBorder}\rule{\textwidth}{0.6pt}}%
-  \par\vspace{7pt}%
+  \par\vspace{3.5pt}%
+  \noindent{\color{GRBorder}\rule{\textwidth}{0.45pt}}%
+  \par\vspace{7.5pt}%
+  {\raggedright\rmfamily\fontsize{20.5}{24.2}\selectfont\bfseries\color{GRInk}\@jdTitleText\par}%
+  \vspace{9.5pt}%
+  \if\relax\detokenize\expandafter{\@jdSummaryText}\relax%
+    % Fallback compact masthead if paper still uses standalone jdabstract
+    {\raggedright\sffamily\fontsize{9.0}{12.2}\selectfont\color{GRBody}%
+      \textbf{Jordan D. Endres}$^{1}$\enspace{\color{GRMuted}\textperiodcentered}\enspace%
+      {\color{GRSlate}\@jdVersion}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
+      {\color{GRSlate}\@jdDate}\enspace{\color{GRMuted}\textperiodcentered}\enspace%
+      \href{\@jdRepoUrl}{\color{AGBlueInk}\@jdRepoLabel}\par}%
+    \vspace{6pt}%
+    \noindent{\color{GRBorder}\rule{\textwidth}{0.55pt}}%
+    \par\vspace{7pt}%
+  \else%
+    % Authentic Nature Methods 30/70 Asymmetric Metadata Rail + Standfirst Abstract
+    \noindent%
+    \begin{minipage}[t]{53mm}%
+      \raggedright%
+      {\color{GRBorder}\rule{\linewidth}{0.45pt}}\par\vspace{4.2pt}%
+      {\sffamily\fontsize{7.5}{9.8}\selectfont\color{GRSlate}%
+        Version:\ {\bfseries\color{GRInk}\@jdVersion}\par%
+        \vspace{1.2pt}%
+        Published:\ {\color{GRBody}\@jdDate}\par%
+      }%
+      \@jdRailSep%
+      \if\relax\detokenize\expandafter{\@jdVerifyText}\relax\else%
+        {\sffamily\fontsize{7.3}{9.6}\selectfont%
+          {\bfseries\color{AGGreenInk}$\blacklozenge$\enspace Formal Verification}\par%
+          \vspace{1.2pt}%
+          {\color{GRBody}\@jdVerifyText}\par%
+        }%
+        \@jdRailSep%
+      \fi%
+      {\sffamily\fontsize{7.3}{9.6}\selectfont\color{GRSlate}%
+        Code:\ \href{\@jdRepoUrl}{\color{AGBlueInk}\@jdRepoLabel}\par%
+        \vspace{1.2pt}%
+        License:\ {\color{GRBody}\@jdLicenseText}\par%
+      }%
+      \if\relax\detokenize\expandafter{\@jdMetricText}\relax%
+        \par\vspace{4pt}{\color{GRBorder}\rule{\linewidth}{0.4pt}}%
+      \else%
+        \@jdRailSep%
+        \begin{tcolorbox}[
+          enhanced,
+          colback=GRMist,
+          colframe=GRBorder,
+          boxrule=0.4pt,
+          arc=2pt,
+          borderline west={2.0pt}{0pt}{AGBlue},
+          left=5.5pt,right=5pt,top=4pt,bottom=4pt,
+          boxsep=0pt
+        ]%
+          {\raggedright\sffamily\fontsize{6.8}{8.6}\selectfont\bfseries\color{AGBlueInk}KEY RESULT\par}%
+          \vspace{1.2pt}%
+          {\raggedright\sffamily\fontsize{7.3}{9.4}\selectfont\bfseries\color{GRInk}\@jdMetricText\par}%
+        \end{tcolorbox}%
+      \fi%
+    \end{minipage}%
+    \hfill%
+    \begin{minipage}[t]{124mm}%
+      {\color{GRBorder}\rule{\linewidth}{0.45pt}}\par\vspace{4.5pt}%
+      {\raggedright\sffamily\fontsize{9.2}{12.0}\selectfont\color{GRInk}%
+        \textbf{Jordan D. Endres}$^{1}$\enspace%
+        {\color{GRMuted}\textperiodcentered}\enspace%
+        {\fontsize{7.8}{10}\selectfont\color{GRSlate}Independent Researcher}\enspace%
+        {\color{GRMuted}\textperiodcentered}\enspace%
+        {\fontsize{7.8}{10}\selectfont\color{AGBlueInk}\href{https://orcid.org/\@jdOrcid}{\color{AGBlueInk}ORCID:\ \@jdOrcid}}\par%
+      }%
+      \vspace{5pt}%
+      {\color{GRBorder}\rule{\linewidth}{0.4pt}}\par\vspace{6pt}%
+      {\raggedright\rmfamily\fontsize{9.6}{13.0}\selectfont\color{GRInk}\@jdSummaryText\par}%
+    \end{minipage}%
+    \par\vspace{10pt}%
+  \fi%
 }
 
-% --- Signature Shaded Abstract Card (Mist + Blue Accent Bar) ---
+\newcommand{\jdMakeTitle}{%
+  \ifjd@nature
+    \twocolumn[\@jdMastheadContent]%
+    \thispagestyle{jdplain}%
+  \else
+    \thispagestyle{jdplain}%
+    \@jdMastheadContent%
+  \fi
+}
+
+% --- Nature Bold Lowercase Panel Marker ("a", "b", "c") ---
+\newcommand{\natpanel}[1]{{\sffamily\fontsize{8.5}{9.5}\selectfont\bfseries\color{GRInk}#1}}
+
+% --- Epistemic Micro-Seals (Pre-attentive shape + CVD-safe ink) ---
+\newcommand{\jdsealcert}{{\sffamily\fontsize{7.2}{9}\selectfont\bfseries\color{AGGreenInk}$\blacklozenge$\,Certified}}
+\newcommand{\jdsealemp}{{\sffamily\fontsize{7.2}{9}\selectfont\bfseries\color{AGBlueInk}$\blacksquare$\,Empirical}}
+\newcommand{\jdsealbound}{{\sffamily\fontsize{7.2}{9}\selectfont\bfseries\color{AGGoldInk}$\circ$\,Boundary}}
+
+% --- Legacy Shaded Abstract Card (preserved for 1-col compat) ---
 \newtcolorbox{jdabstract}{
   enhanced,
   breakable,
   lines before break=5,
   colback=GRMist,
   colframe=GRBorder,
-  boxrule=0.6pt,
-  arc=3pt,
-  borderline west={3pt}{0pt}{GRBlue},
-  left=11pt,
-  right=11pt,
-  top=7pt,
-  bottom=7pt,
-  before skip=2pt,
-  after skip=7pt,
-  fontupper=\fontsize{8.85}{12.15}\selectfont\color{GRBody},
-  before upper={\setlength{\parskip}{3.5pt}\noindent{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{GRBlue}ABSTRACT}\par\vspace{3pt}}
+  boxrule=0.5pt,
+  arc=2.5pt,
+  borderline west={2.5pt}{0pt}{AGBlue},
+  left=10pt,right=10pt,top=6.5pt,bottom=6.5pt,
+  before skip=2pt,after skip=7pt,
+  fontupper=\fontsize{8.85}{12.0}\selectfont\color{GRBody},
+  before upper={\setlength{\parskip}{3.5pt}\noindent{\sffamily\fontsize{7.8}{9.5}\selectfont\bfseries\color{AGBlueInk}ABSTRACT}\par\vspace{3pt}}
 }
 
-% --- 4-Column Executive KPI Strip (Glanceable Summary) ---
-\newcommand{\jdkpicard}[2]{%
-  \begin{minipage}[t]{0.233\textwidth}%
+% --- 4-Column Executive KPI Strip (equal-height tonal tiles) ---
+\newcommand{\jdkpicard}[3][AGBlue]{%
+  \begin{minipage}[t]{0.236\textwidth}%
     \begin{tcolorbox}[
       enhanced,
-      colback=white,
+      colback=GRMist,
       colframe=GRBorder,
-      boxrule=0.6pt,
-      arc=3pt,
-      left=6.5pt,right=6.5pt,top=5.5pt,bottom=5.5pt,
+      boxrule=0.45pt,
+      arc=2.5pt,
+      borderline north={1.8pt}{0pt}{#1},
+      left=6pt,right=6pt,top=5pt,bottom=5pt,
       boxsep=0pt
     ]%
-      {\raggedright\sffamily\fontsize{10.6}{12.8}\selectfont\bfseries\color{GRInk}#1\par}%
-      \vspace{1.8pt}%
-      {\raggedright\sffamily\fontsize{7.3}{9.4}\selectfont\color{GRSlate}#2\par}%
+      {\raggedright\sffamily\fontsize{9.8}{12.0}\selectfont\bfseries\color{GRInk}#2\par}%
+      \vspace{1.5pt}%
+      {\raggedright\sffamily\fontsize{7.1}{9.0}\selectfont\color{GRSlate}#3\par}%
     \end{tcolorbox}%
   \end{minipage}%
 }
 
 \newcommand{\jdkpistrip}[8]{%
-  \noindent\jdkpicard{#1}{#2}\hfill\jdkpicard{#3}{#4}\hfill\jdkpicard{#5}{#6}\hfill\jdkpicard{#7}{#8}%
-  \par\vspace{9pt}%
+  \ifjd@nature%
+    \begin{figure*}[t]%
+      \vspace*{-3pt}%
+      \noindent\jdkpicard[AGGreen]{#1}{#2}\hfill\jdkpicard[AGBlue]{#3}{#4}\hfill\jdkpicard[AGGold]{#5}{#6}\hfill\jdkpicard[AGViolet]{#7}{#8}%
+      \vspace*{-5pt}%
+    \end{figure*}%
+  \else%
+    \noindent\jdkpicard[AGGreen]{#1}{#2}\hfill\jdkpicard[AGBlue]{#3}{#4}\hfill\jdkpicard[AGGold]{#5}{#6}\hfill\jdkpicard[AGViolet]{#7}{#8}%
+    \par\vspace{9pt}%
+  \fi%
 }
 
-% --- Architectural Formal Environments (Upright Serif + Crisp Left Accent Bar) ---
+% --- Cool-Minimalist Formal Environments (Zero Beige; Surgical Google Rainbow Bars) ---
 \newcounter{jdthm}
 \newcounter{jdcor}
 \newcounter{jdprop}
@@ -274,6 +526,27 @@
 \newcounter{jddef}
 \newcounter{jdrem}
 
+\ifjd@nature
+\tcbset{
+  jdformalbase/.style={
+    enhanced,
+    breakable,
+    lines before break=4,
+    colback=GRMist,
+    colframe=GRBorder,
+    boxrule=0.35pt,
+    arc=1.8pt,
+    left=8pt,right=7pt,top=5pt,bottom=5pt,
+    before skip=5.5pt,after skip=5.5pt,
+    fonttitle=\sffamily\fontsize{8.6}{10.8}\selectfont\bfseries\color{GRInk},
+    coltitle=GRInk,
+    colbacktitle=GRMist,
+    boxed title style={empty,size=minimal},
+    attach title to upper={\par\nopagebreak\vspace{1.8pt}\nopagebreak},
+    fontupper=\fontsize{8.55}{10.7}\selectfont\normalfont\color{GRBody}\sloppy
+  }
+}
+\else
 \tcbset{
   jdformalbase/.style={
     enhanced,
@@ -281,28 +554,25 @@
     lines before break=5,
     colback=GRMist,
     colframe=GRBorder,
-    boxrule=0.5pt,
+    boxrule=0.45pt,
     arc=2.5pt,
-    left=11pt,
-    right=11pt,
-    top=7.5pt,
-    bottom=7.5pt,
-    before skip=8pt,
-    after skip=8pt,
-    fonttitle=\sffamily\fontsize{9.5}{12}\selectfont\bfseries\color{GRInk},
+    left=10.5pt,right=10.5pt,top=7pt,bottom=7pt,
+    before skip=7.5pt,after skip=7.5pt,
+    fonttitle=\sffamily\fontsize{9.4}{11.8}\selectfont\bfseries\color{GRInk},
     coltitle=GRInk,
     colbacktitle=GRMist,
     boxed title style={empty,size=minimal},
-    attach title to upper={\par\nopagebreak\vspace{3pt}\nopagebreak},
+    attach title to upper={\par\nopagebreak\vspace{2.5pt}\nopagebreak},
     fontupper=\normalfont\color{GRBody}
   }
 }
+\fi
 
 \newenvironment{theorem}[1][]{%
   \refstepcounter{jdthm}%
   \begin{tcolorbox}[
     jdformalbase,
-    borderline west={2.8pt}{0pt}{GRBlue},
+    borderline west={2.2pt}{0pt}{AGBlue},
     title={Theorem~\thejdthm\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
 }{\end{tcolorbox}}
@@ -311,7 +581,7 @@
   \refstepcounter{jdcor}%
   \begin{tcolorbox}[
     jdformalbase,
-    borderline west={2.8pt}{0pt}{GRGreen},
+    borderline west={2.2pt}{0pt}{AGGreen},
     title={Corollary~\thejdcor\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
 }{\end{tcolorbox}}
@@ -320,7 +590,7 @@
   \refstepcounter{jdprop}%
   \begin{tcolorbox}[
     jdformalbase,
-    borderline west={2.8pt}{0pt}{GRBlueDeep},
+    borderline west={2.2pt}{0pt}{AGBlueInk},
     title={Proposition~\thejdprop\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
 }{\end{tcolorbox}}
@@ -329,7 +599,7 @@
   \refstepcounter{jdlem}%
   \begin{tcolorbox}[
     jdformalbase,
-    borderline west={2.4pt}{0pt}{GRSlate},
+    borderline west={2.0pt}{0pt}{GRSlate},
     title={Lemma~\thejdlem\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
 }{\end{tcolorbox}}
@@ -339,7 +609,8 @@
   \begin{tcolorbox}[
     jdformalbase,
     colback=white,
-    borderline west={2.4pt}{0pt}{GRMuted},
+    colbacktitle=white,
+    borderline west={2.0pt}{0pt}{GRInk},
     title={Definition~\thejddef\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
 }{\end{tcolorbox}}
@@ -347,57 +618,140 @@
 \newenvironment{remark}[1][]{%
   \refstepcounter{jdrem}%
   \begin{tcolorbox}[
-    enhanced,
-    breakable,
-    lines before break=4,
-    colback=AnthroIvory,
-    colframe=AnthroOat,
-    boxrule=0.5pt,
-    arc=2.5pt,
-    borderline west={2.6pt}{0pt}{AnthroClay},
-    left=11pt,right=11pt,top=7pt,bottom=7pt,
-    before skip=8pt,after skip=8pt,
-    fontupper=\fontsize{9.4}{13.2}\selectfont\color{GRBody}
+    jdformalbase,
+    borderline west={2.2pt}{0pt}{AGGold},
+    title={Remark~\thejdrem\if\relax\detokenize{#1}\relax\else\enspace{\mdseries\color{GRSlate}(#1)}\fi}
   ]%
-  {\sffamily\bfseries\color{AnthroClay}Remark~\thejdrem\if\relax\detokenize{#1}\relax.\else\ (#1).\fi}\enspace%
 }{\end{tcolorbox}}
 
-% --- Editorial Callout (Warm Ivory + Clay Bar for Honest Boundaries / Takeaways) ---
-\newenvironment{jdcallout}[2][AnthroClay]{%
+% --- Cool-Minimalist Editorial Callout (Google AI-Era Mist + Surgical Accent Bar) ---
+\newenvironment{jdcallout}[2][AGBlue]{%
+  \@ifundefined{\string\color@#1Ink}{\def\jd@callink{#1}}{\def\jd@callink{#1Ink}}%
   \begin{tcolorbox}[
     enhanced,
     breakable,
-    lines before break=4,
-    colback=AnthroIvory,
-    colframe=AnthroOat,
-    boxrule=0.55pt,
-    arc=3pt,
-    borderline west={3pt}{0pt}{#1},
-    left=11pt,right=11pt,top=8pt,bottom=8pt,
-    before skip=9pt,after skip=9pt,
-    fontupper=\fontsize{9.4}{13.2}\selectfont\color{GRBody}
+    lines before break=5,
+    colback=GRMist,
+    colframe=GRBorder,
+    boxrule=0.45pt,
+    arc=2.2pt,
+    borderline west={2.4pt}{0pt}{#1},
+    left=8.5pt,right=8pt,top=6pt,bottom=6pt,
+    before skip=6.5pt,after skip=6.5pt,
+    fontupper=\ifjd@nature\fontsize{8.45}{10.6}\selectfont\sloppy\else\fontsize{9.2}{12.8}\selectfont\fi\color{GRBody}
   ]%
-  {\sffamily\fontsize{9.2}{12}\selectfont\bfseries\color{#1}#2}\par\nopagebreak\vspace{3pt}\nopagebreak%
+  {\sffamily\ifjd@nature\fontsize{8.5}{10.8}\else\fontsize{9.1}{11.8}\fi\selectfont\bfseries\color{\jd@callink}#2}\par\nopagebreak\vspace{2.2pt}\nopagebreak%
 }{\end{tcolorbox}}
 
-% --- Clean Proof lead-in (bold FiraSans for both default Proof and optional [Proof of ...]) ---
+% --- Clean Proof lead-in ---
 \renewcommand{\proofname}{Proof}
 \renewcommand{\qedsymbol}{{\color{GRSlate}$\square$}}
 \renewenvironment{proof}[1][\proofname]{\par
   \pushQED{\qed}%
-  \normalfont \topsep6\p@\@plus6\p@\relax
+  \normalfont\ifjd@nature\fontsize{8.6}{10.8}\selectfont\fi\topsep4.5\p@\@plus4\p@\relax
   \trivlist
-  \item[\hskip\labelsep
-        \sffamily\bfseries\color{GRInk}%
-    #1\@addpunct{.}]\ignorespaces
+  \item[\hskip\labelsep\sffamily\bfseries\color{GRInk}#1\@addpunct{.}]\ignorespaces
+}{\popQED\endtrivlist\@endpefalse}
+
+% --- Epistemic Note ---
+\newenvironment{epistemicnote}[3][AGGold]{%
+  \@ifundefined{\string\color@#1Ink}{\def\jd@noteink{#1}}{\def\jd@noteink{#1Ink}}%
+  \begin{tcolorbox}[
+    enhanced,
+    breakable,
+    lines before break=3,
+    colback=GRMist,
+    colframe=GRBorder,
+    boxrule=0.4pt,
+    arc=2pt,
+    borderline west={2.2pt}{0pt}{#1},
+    left=8.5pt,right=8pt,top=5.5pt,bottom=5.5pt,
+    before skip=6pt,after skip=6pt,
+    fontupper=\fontsize{8.5}{10.7}\selectfont\color{GRBody}\sloppy
+  ]%
+  \raggedright%
+  {\sffamily\fontsize{8.0}{10}\selectfont\bfseries\color{\jd@noteink}#2}\enspace{\sffamily\fontsize{8.2}{10.4}\selectfont\color{GRInk}\bfseries #3}\par\nopagebreak\vspace{2pt}\nopagebreak%
+}{\end{tcolorbox}}
+
+% --- Nature Methods Section, Run-In Subheadings & Reproducibility Reporting Card ---
+\newenvironment{naturemethods}[1][Methods]{%
+  \par\vspace{10pt}%
+  \noindent\begin{tikzpicture}[baseline=0pt]%
+    \fill[GRBorder] (0,0) rectangle (\columnwidth, 0.7pt);%
+    \shade[left color=AGBlue,right color=AGGreen] (0,0) rectangle (7.8mm, 2.0pt);%
+    \shade[left color=AGGreen,right color=AGGold] (7.8mm,0) rectangle (15.6mm, 2.0pt);%
+    \shade[left color=AGGold,right color=AGCoral] (15.6mm,0) rectangle (22.4mm, 2.0pt);%
+    \shade[left color=AGCoral,right color=AGViolet] (22.4mm,0) rectangle (28.0mm, 2.0pt);%
+  \end{tikzpicture}\par\vspace{4.5pt}%
+  \noindent{\sffamily\fontsize{11.8}{14.2}\selectfont\bfseries\color{GRInk}#1}\par\vspace{4pt}%
+  \fontsize{8.45}{10.6}\selectfont%
+  \setlength{\parindent}{1.0em}%
+  \sloppy%
+}{\par\normalsize}
+
+\newcommand{\methodssection}[1]{%
+  \par\vspace{6.5pt}%
+  \noindent{\sffamily\fontsize{9.2}{11.4}\selectfont\bfseries\color{GRInk}#1}\par\nopagebreak\vspace{2pt}\nopagebreak%
+}
+
+\newcommand{\methodssub}[1]{%
+  \par\vspace{3.8pt}%
+  \noindent{\sffamily\fontsize{8.45}{10.6}\selectfont\bfseries\color{GRInk}#1.}\enspace\ignorespaces%
+}
+
+% Compact Nature-Portfolio-inspired Verification & Reproducibility Reporting Card
+\newenvironment{jdreportingcard}[1][Verification \& Reproducibility Summary]{%
+  \begin{tcolorbox}[
+    enhanced,
+    breakable=false,
+    colback=GRMist,
+    colframe=GRBorder,
+    boxrule=0.45pt,
+    arc=2pt,
+    borderline north={1.6pt}{0pt}{AGGreen},
+    left=7.5pt,right=7.5pt,top=5.5pt,bottom=5.5pt,
+    before skip=6pt,after skip=6pt,
+    fontupper=\sffamily\fontsize{7.7}{9.8}\selectfont\color{GRBody}\raggedright
+  ]%
+  {\sffamily\fontsize{8.1}{10.2}\selectfont\bfseries\color{GRInk}#1}\par\nopagebreak\vspace{2.5pt}\nopagebreak%
+}{\end{tcolorbox}}
+
+\newcommand{\jdreportrow}[2]{%
+  \noindent{\bfseries\color{GRInk}#1:}\enspace{\color{GRBody}#2}\par\vspace{1.6pt}%
+}
+
+% Peer-level Nature Methods Availability Headings (clean prose, no cluttered boxes)
+\newcommand{\natavail}[2]{%
+  \par\vspace{5.5pt}%
+  \noindent{\sffamily\fontsize{9.0}{11.2}\selectfont\bfseries\color{GRInk}#1}\par\nopagebreak\vspace{1.5pt}\nopagebreak%
+  \noindent{\rmfamily\fontsize{8.35}{10.45}\selectfont\color{GRBody}#2}\par%
+}
+
+% --- Nature Extended Data Figure & Table Environments ---
+\newcounter{jdextfig}
+\newenvironment{extendeddatafigure}[1][t]{%
+  \begin{figure*}[#1]%
+    \renewcommand{\figurename}{Extended Data Fig.}%
+    \setcounter{figure}{\value{jdextfig}}%
 }{%
-  \popQED\endtrivlist\@endpefalse
+    \stepcounter{jdextfig}%
+  \end{figure*}%
+}
+
+\newcounter{jdexttab}
+\newenvironment{extendeddatatable}[1][t]{%
+  \begin{table*}[#1]%
+    \renewcommand{\tablename}{Extended Data Table}%
+    \setcounter{table}{\value{jdexttab}}%
+}{%
+    \stepcounter{jdexttab}%
+  \end{table*}%
 }
 
 % --- Footnote rule in subtle GRBorder ---
 \renewcommand{\footnoterule}{%
   \kern-3pt%
-  {\color{GRBorder}\hrule width 0.38\textwidth height 0.5pt}%
+  {\color{GRBorder}\hrule width 0.38\columnwidth height 0.45pt}%
   \kern 2.6pt%
 }
 

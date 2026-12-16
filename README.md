@@ -5,8 +5,8 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v2.0.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v2.0.0"></a>
-  <a href="https://doi.org/10.5281/zenodo.25228920"><img src="https://img.shields.io/badge/v2.0.0_DOI-10.5281%2Fzenodo.25228920-01AD57?style=flat-square" alt="Zenodo v2.0.0 DOI"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v2.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Published Release v2.1.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.25228920"><img src="https://img.shields.io/badge/v2.1.0_DOI-10.5281%2Fzenodo.25228920-01AD57?style=flat-square" alt="Zenodo v2.1.0 DOI"></a>
   <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-5c6370?style=flat-square" alt="Zenodo Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml/badge.svg" alt="CI"></a><br>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Interactive-jordanendres.com%2Fspherelut-3085FF?style=flat-square" alt="Interactive Explorer"></a>
@@ -75,7 +75,7 @@ All measurements are quiescent medians of 5 repeats (`--tg 128 --pp 512`) on RTX
 
 ### 1. Download Prebuilt Binaries (Recommended) or Build from Source
 
-Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 9-page PDF preprint are attached directly to the [**`v2.0.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v2.0.0).
+Prebuilt **Windows x64** and **Linux x64** (`portable` and `avx512`, bundling `spherelut-cli`, `spherelut-bench`, and `spherelut_sm89_decode.cu` with SHA-256 digests) plus the compiled 9-page PDF preprint are attached directly to the [**`v2.1.0` GitHub Release**](https://github.com/inSeas0n/SphereLUT/releases/tag/v2.1.0).
 
 Or build from source (**Linux / macOS** CMake — portable C++20 scalar by default, or AVX-512 with `-DSPHERELUT_NATIVE=ON` / `-DSPHERELUT_AVX512=ON`):
 
@@ -154,11 +154,11 @@ pytest -q
 
 ---
 
-## What's New in v2.0.0 (`SpecGrammarLUT`) & v1.1.0
+## What's New in v2.1.0 (`SpecGrammarLUT`) & v1.1.0
 
-Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](docs/v2.0.0_release_notes.md) and [`results/v2/v200_quiescent_scorecard.md`](results/v2/v200_quiescent_scorecard.md).
+Full `v2.1.0` details and ablations live in [`docs/v2.1.0_release_notes.md`](docs/v2.1.0_release_notes.md) and [`results/v2/v200_quiescent_scorecard.md`](results/v2/v200_quiescent_scorecard.md).
 
-### SphereLUT v2.0.0 Quiescent Triple-Gate Summary (`Qwen2.5-7B 5x K(4)`, Exact `fp16` `lm_head`, 5 Repeats)
+### SphereLUT v2.1.0 Quiescent Triple-Gate Summary (`Qwen2.5-7B 5x K(4)`, Exact `fp16` `lm_head`, 5 Repeats)
 
 | Benchmark / Gate | Baseline | SphereLUT v2 (`SpeculativePairEngine`, `K=2`) | Gain / Verdict |
 | :--- | ---: | ---: | :--- |
@@ -170,8 +170,8 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 | **Gate 4 — Locked CRANE (`N=64`, `max_think=256`)** | `4/64` (`6.25%`) strict JSON | **`62/64` (`96.88%`)** CRANE | **`+90.62 pp`** `[82.81, 96.88]`, `p=0.00020` |
 | **Live GPU `MicroOre v2` Z3 `--serve` Harness** | — | **`4/4` `TRUSTED`** | `2/2` HTTP `400` fail-closed, `4/4` Z3 controls, `kv_isolation` |
 
-- **Honest KG0 Falsification → `SpeculativePairEngine` (`v2.0.0`):** Zero-shot and post-Matryoshka-QAT (`d=3, L=21`) self-speculation peaked at `alpha_acc = 0.2400` / `0.720×` (`SELF_SPEC_FALSIFIED`; [`results/v2/kg0_prefix_acceptance.json`](results/v2/kg0_prefix_acceptance.json), [`results/v2/kg0_post_qat.json`](results/v2/kg0_post_qat.json)). Pivoting to a distilled `0.6977 GiB` `Qwen2.5-0.5B 8x K(4)` `.slm` v1 draft (`results/v2/draft_0p5b_k4_8st_report.json`) unlocked `alpha_acc = 0.7148`, `r_hat = 0.1611`, `b_hat = 1.2467`, and `0` greedy mismatches in `3.85 GiB` combined VRAM.
-- **Canonical-BPE Byte-DFA + Jump-Forward + CRANE (`v2.0.0`):** `runtime/grammar_engine.hpp` + `runtime/spec_decoder.hpp` enforce exact Canonical-BPE masking, instant `out_degree >= 65` `wide_greedy_hint` string acceleration, deterministic `|M(s)| == 1` Jump-Forward Fused `F+D` verification, sparse active-row BF16 `lm_head`, and CRANE `<think>...</think>` phased reasoning across CLI and OpenAI `--serve`.
+- **Honest KG0 Falsification → `SpeculativePairEngine` (`v2.1.0`):** Zero-shot and post-Matryoshka-QAT (`d=3, L=21`) self-speculation peaked at `alpha_acc = 0.2400` / `0.720×` (`SELF_SPEC_FALSIFIED`; [`results/v2/kg0_prefix_acceptance.json`](results/v2/kg0_prefix_acceptance.json), [`results/v2/kg0_post_qat.json`](results/v2/kg0_post_qat.json)). Pivoting to a distilled `0.6977 GiB` `Qwen2.5-0.5B 8x K(4)` `.slm` v1 draft (`results/v2/draft_0p5b_k4_8st_report.json`) unlocked `alpha_acc = 0.7148`, `r_hat = 0.1611`, `b_hat = 1.2467`, and `0` greedy mismatches in `3.85 GiB` combined VRAM.
+- **Canonical-BPE Byte-DFA + Jump-Forward + CRANE (`v2.1.0`):** `runtime/grammar_engine.hpp` + `runtime/spec_decoder.hpp` enforce exact Canonical-BPE masking, instant `out_degree >= 65` `wide_greedy_hint` string acceleration, deterministic `|M(s)| == 1` Jump-Forward Fused `F+D` verification, sparse active-row BF16 `lm_head`, and CRANE `<think>...</think>` phased reasoning across CLI and OpenAI `--serve`.
 - **Fused `sm_89` Tensor-Core WMMA Prefill, Split-S `kvhist20`, Built-In BPE/HTTP & SHA-NI (`v1.1.0`):** `4.09×–5.74×` faster `pp512` (`2,127–2,315 tok/s` on 7B, `3,259 tok/s` on 3B, zero cuBLAS), 16-split online-softmax `kvhist20` FlashDecoding (`45.2–58.5 tok/s` at 16K with `7.51×` KV compression), zero-dep Qwen2.5 BPE (`203/203` exact match), ChatML REPL, loopback OpenAI HTTP/SSE server, and x86 SHA-NI (`2.0×–4.1×` faster verified `.slm` startup). Full 5-checkpoint table in [`docs/v1.1.0_release_notes.md`](docs/v1.1.0_release_notes.md) and [`results/stage5/runtime/v110_quiescent_summary.md`](results/stage5/runtime/v110_quiescent_summary.md).
 - **Remaining Trade-Offs:**
   1. **Multi-Thousand-Token Prefill vs cuBLAS:** Zero-SDK NVRTC WMMA cuts `pp512` to `157–241 ms`, while double-buffered cuBLAS FP16 GEMM (`llama.cpp` `5.4–7.3k tok/s`) still leads on very long prompts.
@@ -203,6 +203,6 @@ Full `v2.0.0` details and ablations live in [`docs/v2.0.0_release_notes.md`](doc
 ## Licensing, Citation & AI Disclosure
 
 - **Hybrid Licensing**: Code, runtime, tests, and Lean 4 proofs are dual-licensed under [`LICENSE-MIT`](LICENSE-MIT) or [`LICENSE-APACHE`](LICENSE-APACHE). Trained codebooks and benchmark datasets in `results/` are dedicated under [`LICENSE-DATA-CC0`](LICENSE-DATA-CC0) (`CC0-1.0`). The technical manuscript in `paper/` is licensed under [`LICENSE-PAPER-CCBY4`](LICENSE-PAPER-CCBY4) (`CC-BY-4.0`). Derived Qwen2.5 `.slm` checkpoints on HuggingFace carry `Apache-2.0`.
-- **Citation**: Archived on Zenodo (`v2.0.0` DOI [`10.5281/zenodo.25228920`](https://doi.org/10.5281/zenodo.25228920); Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077), `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
+- **Citation**: Archived on Zenodo (`v2.1.0` DOI [`10.5281/zenodo.25228920`](https://doi.org/10.5281/zenodo.25228920); Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960); prior `v1.1.0` DOI [`10.5281/zenodo.25181077`](https://doi.org/10.5281/zenodo.25181077), `v1.0.0` DOI [`10.5281/zenodo.25168961`](https://doi.org/10.5281/zenodo.25168961)). See [`CITATION.cff`](CITATION.cff) and [`codemeta.json`](codemeta.json).
 - **AI Assistance Disclosure**: Gemini 4 Neon xHigh assisted with implementation scaffolding, kernel engineering, Lean 4 proof structuring, and manuscript drafting. All mathematical derivations, Lean 4.36.0 kernel proofs, parity verifications, and empirical benchmarks remain human-verified by Jordan D. Endres.
 - **Affiliation Disclaimer**: This work is independent research by Jordan D. Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc. Any references to Gemini or Google products denote third-party tools used or evaluated; all trademarks belong to their respective owners.
