@@ -1,0 +1,137 @@
+{
+  "schema_version": "spherelut_v2_1_hybrid_corpus_v1",
+  "generated_utc": "2026-12-15T18:55:10.202987+00:00",
+  "seed": 20261215,
+  "seq_len": 1024,
+  "train_shape": [
+    4096,
+    1024
+  ],
+  "val_shape": [
+    32,
+    1024
+  ],
+  "train_tokens_count": 4194304,
+  "val_tokens_count": 32768,
+  "train_tokens_sha256": "1b7951a30ae35458854efb70128ffe0b91c4d40cf2715308653fd55e94f42d2e",
+  "val_tokens_sha256": "7df05428a6ecd8eb8f4875b51d1c6357a95246cab3e3987749ef747f512efc54",
+  "corpus_pt_path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\v2_1\\hybrid_corpus\\hybrid_corpus_4096x1024_s20261215.pt",
+  "tokenizer_model_id": "Qwen/Qwen2.5-7B-Instruct",
+  "tokenizer_revision_sha": "a09a35458c702b33eeacc393d103063234e8bc28",
+  "base_holdout_manifest_sha256": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "instruct_holdout_manifest_sha256": "f1418679ecd249cc3dcfa6dc609d6224deff2c11fc6e6d4a34e5d373009c6228",
+  "source_commit_shas": {
+    "allenai/c4": "1588ec454efa1a09f29cd18ddd04fe05fc8653a2",
+    "HuggingFaceFW/fineweb-edu": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+    "HuggingFaceH4/ultrachat_200k": "8049631c405ae6576f93f445c6b8166f76f5505a",
+    "glaiveai/glaive-function-calling-v2": "e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac",
+    "ise-uiuc/Magicoder-OSS-Instruct-75K": "5f839b1f368a76b161028bb9edff055db34022b2"
+  },
+  "sequence_allocations": {
+    "c4_train": {
+      "train_seqs": 1024,
+      "val_seqs": 8
+    },
+    "fineweb_edu": {
+      "train_seqs": 1024,
+      "val_seqs": 8
+    },
+    "ultrachat_200k": {
+      "train_seqs": 1024,
+      "val_seqs": 8
+    },
+    "glaive_fc_v2": {
+      "train_seqs": 717,
+      "val_seqs": 6
+    },
+    "magicoder_oss_75k": {
+      "train_seqs": 307,
+      "val_seqs": 2
+    }
+  },
+  "dropped_overlap_by_source": {
+    "c4_train": {
+      "seen_candidates": 2174,
+      "accepted_docs": 2169,
+      "packed_docs": 1935,
+      "dropped_exact_prompt": 0,
+      "dropped_rolling_16tok": 5,
+      "dropped_total": 5
+    },
+    "fineweb_edu": {
+      "seen_candidates": 1124,
+      "accepted_docs": 1124,
+      "packed_docs": 995,
+      "dropped_exact_prompt": 0,
+      "dropped_rolling_16tok": 0,
+      "dropped_total": 0
+    },
+    "ultrachat_200k": {
+      "seen_candidates": 1021,
+      "accepted_docs": 1019,
+      "packed_docs": 892,
+      "dropped_exact_prompt": 0,
+      "dropped_rolling_16tok": 2,
+      "dropped_total": 2
+    },
+    "glaive_fc_v2": {
+      "seen_candidates": 1717,
+      "accepted_docs": 1708,
+      "packed_docs": 808,
+      "dropped_exact_prompt": 0,
+      "dropped_rolling_16tok": 1,
+      "dropped_total": 1
+    },
+    "magicoder_oss_75k": {
+      "seen_candidates": 700,
+      "accepted_docs": 700,
+      "packed_docs": 612,
+      "dropped_exact_prompt": 0,
+      "dropped_rolling_16tok": 0,
+      "dropped_total": 0
+    }
+  },
+  "dropped_overlap_total": 8,
+  "glaive_converter_stats": {
+    "tool_active_kept": 1635,
+    "low_density_tool_skipped": 61442,
+    "abstain_kept": 82,
+    "malformed_skipped": 34739
+  },
+  "chatml_tool_span_audit": {
+    "tool_call_and_response_tokens": 209825,
+    "chatml_train_tokens": 2097152,
+    "tool_span_pct_of_chatml": 10.005,
+    "passes_10pct_gate": true
+  },
+  "decontamination_verified": {
+    "rolling_16tok_overlaps_train": 0,
+    "rolling_16tok_overlaps_val": 0,
+    "rolling_16tok_overlaps": 0,
+    "exact_prompt_overlaps": 0,
+    "base_32tok_overlaps": 0,
+    "base_32tok_detail": {
+      "ngram": 32,
+      "cal_windows": 4227041,
+      "splits": {
+        "wt2_test": {
+          "eval_windows": 298977,
+          "hash_candidates": 0,
+          "exact_overlaps": 0
+        },
+        "c4_val": {
+          "eval_windows": 524257,
+          "hash_candidates": 0,
+          "exact_overlaps": 0
+        },
+        "s4096": {
+          "eval_windows": 131041,
+          "hash_candidates": 0,
+          "exact_overlaps": 0
+        }
+      },
+      "total_exact_overlaps": 0
+    }
+  },
+  "wall_s": 45.47
+}

@@ -176,6 +176,8 @@ void print_usage(const char* prog) {
         << "  --chat-template             Wrap --prompt in Qwen2.5 ChatML (<|im_start|>...<|im_end|>)\n"
         << "  --chat                      Interactive multi-turn ChatML REPL (persistent KV cache)\n"
         << "  --serve                     Run loopback OpenAI-compatible HTTP server (/v1/chat/completions)\n"
+        << "  --prefix-cache              Enable zero-VRAM single-slot LCP prefix KV reuse in --serve (opt-in)\n"
+        << "  --stop <text>               Stop sequence (repeatable up to 4 times; works in --prompt/--chat)\n"
         << "  --host <ip>                 Bind address for --serve (default: 127.0.0.1)\n"
         << "  --port <N>                  Bind port for --serve (default: 8080)\n"
         << "  --tokenize-only             Encode --prompt (or stdin lines with --tokenize-stdin) and exit\n"
@@ -266,6 +268,7 @@ int main(int argc, char** argv) {
         bool chat_template = false;
         bool chat_repl = false;
         bool serve_mode = false;
+        bool serve_prefix_cache = false;
         bool tokenize_only = false;
         bool tokenize_stdin = false;
         bool ignore_eos = false;
@@ -296,6 +299,13 @@ int main(int argc, char** argv) {
             else if (arg == "--chat-template") chat_template = true;
             else if (arg == "--chat") { chat_repl = true; chat_template = true; }
             else if (arg == "--serve") serve_mode = true;
+            else if (arg == "--prefix-cache") serve_prefix_cache = true;
+            else if (arg == "--stop") {
+                std::string sv = need_val("--stop");
+                if (sv.empty()) throw std::runtime_error("--stop requires a non-empty string");
+                if (spec_cfg.stop_strings.size() >= 4) throw std::runtime_error("--stop supports at most 4 sequences");
+                spec_cfg.stop_strings.push_back(std::move(sv));
+            }
             else if (arg == "--host") serve_host = need_val("--host");
             else if (arg == "--port") serve_port = std::stoi(need_val("--port"));
             else if (arg == "--tokenize-only") tokenize_only = true;
@@ -689,6 +699,30 @@ int main(int argc, char** argv) {
                 auto jrow = slm::grammar_detail::parse_json_strict(line);
                 if (jrow.kind != slm::JsonValue::Kind::Object) continue;
 
+                slm::CompiledGrammar row_g;
+                const slm::CompiledGrammar* gptr = has_grammar_cli ? &cli_grammar : nullptr;
+                slm::GrammarConfig rgcfg;
+                bool has_rg = false;
+                if (const auto* js = jrow.find("json_schema")) {
+                    if (js->kind == slm::JsonValue::Kind::String && !js->str_val.empty()) {
+                        rgcfg.json_schema = js->str_val;
+                        has_rg = true;
+                    } else if (js->kind == slm::JsonValue::Kind::Object) {
+                        rgcfg.json_schema = slm::grammar_detail::serialize_json_compact(*js);
+                        has_rg = true;
+                    }
+                }
+                if (const auto* rx = jrow.find("regex"); rx && rx->kind == slm::JsonValue::Kind::String && !rx->str_val.empty()) {
+                    rgcfg.regex_pattern = rx->str_val;
+                    has_rg = true;
+                }
+                if (const auto* cr = jrow.find("crane"); cr && cr->kind == slm::JsonValue::Kind::Bool) rgcfg.crane = cr->bool_val;
+                if (const auto* mt = jrow.find("max_think_tokens"); mt && mt->kind == slm::JsonValue::Kind::Number) rgcfg.max_think_tokens = static_cast<int32_t>(mt->num_val);
+                if (has_rg) {
+                    row_g = slm::CompiledGrammar::compile(tokenizer, rgcfg);
+                    gptr = &row_g;
+                }
+
                 std::vector<int32_t> pids;
                 if (const auto* iv = jrow.find("prompt_ids"); iv && iv->kind == slm::JsonValue::Kind::Array) {
                     for (const auto& x : iv->arr_val) pids.push_back(static_cast<int32_t>(x.int_val));
@@ -722,30 +756,6 @@ int main(int argc, char** argv) {
                 if (const auto* slh = jrow.find("enable_sparse_lm_head"); slh && slh->kind == slm::JsonValue::Kind::Bool) row_scfg.enable_sparse_lm_head = slh->bool_val;
                 if (const auto* fip = jrow.find("force_immediate_prefill"); fip && fip->kind == slm::JsonValue::Kind::Bool) row_scfg.force_immediate_prefill = fip->bool_val;
                 if (const auto* drm = jrow.find("debug_ratio_mismatch"); drm && drm->kind == slm::JsonValue::Kind::Bool) row_scfg.debug_ratio_mismatch = drm->bool_val;
-
-                slm::CompiledGrammar row_g;
-                const slm::CompiledGrammar* gptr = has_grammar_cli ? &cli_grammar : nullptr;
-                slm::GrammarConfig rgcfg;
-                bool has_rg = false;
-                if (const auto* js = jrow.find("json_schema")) {
-                    if (js->kind == slm::JsonValue::Kind::String && !js->str_val.empty()) {
-                        rgcfg.json_schema = js->str_val;
-                        has_rg = true;
-                    } else if (js->kind == slm::JsonValue::Kind::Object) {
-                        rgcfg.json_schema = slm::grammar_detail::serialize_json_compact(*js);
-                        has_rg = true;
-                    }
-                }
-                if (const auto* rx = jrow.find("regex"); rx && rx->kind == slm::JsonValue::Kind::String && !rx->str_val.empty()) {
-                    rgcfg.regex_pattern = rx->str_val;
-                    has_rg = true;
-                }
-                if (const auto* cr = jrow.find("crane"); cr && cr->kind == slm::JsonValue::Kind::Bool) rgcfg.crane = cr->bool_val;
-                if (const auto* mt = jrow.find("max_think_tokens"); mt && mt->kind == slm::JsonValue::Kind::Number) rgcfg.max_think_tokens = static_cast<int32_t>(mt->num_val);
-                if (has_rg) {
-                    row_g = slm::CompiledGrammar::compile(tokenizer, rgcfg);
-                    gptr = &row_g;
-                }
 
                 slm::SpecGrammarDecoder dec(
                     *engine, draft_engine.get(),
@@ -947,21 +957,33 @@ int main(int argc, char** argv) {
             scfg.draft_engine = draft_engine.get();
             scfg.default_draft_k = spec_cfg.draft_k;
             scfg.enable_jump_forward = spec_cfg.enable_jump_forward;
+            scfg.enable_sparse_lm_head = spec_cfg.enable_sparse_lm_head;
+            scfg.enable_prefix_cache = serve_prefix_cache;
             slm::run_openai_http_server(*engine, tokenizer, scfg);
             return 0;
         }
 
-        // Mode B3: Interactive Multi-Turn ChatML REPL (persistent KV cache!)
+        // Mode B3: Interactive Multi-Turn Speculative ChatML REPL (always-on zero-VRAM LCP PrefixKvCache!)
         if (chat_repl) {
             std::cerr << "[spherelut-chat] Loaded " << std::filesystem::path(model_path).filename().string()
                       << " (" << st.backend_name << ", kv=" << opts.kv_mode << ", head=" << opts.head_mode
-                      << ", max_ctx=" << opts.max_context << ")\n"
+                      << ", max_ctx=" << opts.max_context
+                      << ", draft_k=" << spec_cfg.draft_k
+                      << (draft_engine ? ", draft_pair=on" : "") << ")\n"
                       << "[spherelut-chat] Type your message (/reset clears KV cache, /quit exits).\n";
             std::string sys_text = system_prompt.empty() ? "You are a helpful assistant." : system_prompt;
-            slm::TokenSampler sampler(sampling);
-            std::vector<int32_t> history;
-            bool first_turn = true;
+            std::vector<slm::ChatMessage> messages;
+            messages.push_back({"system", sys_text, {}, ""});
+            slm::PrefixKvCache chat_prefix_cache;
             engine->reset_kv();
+            if (draft_engine) draft_engine->reset_kv();
+
+            const int chat_max_ctx = draft_engine
+                ? std::min(engine->max_context(), draft_engine->max_context())
+                : engine->max_context();
+            size_t max_stop_len = 0;
+            for (const auto& sv : spec_cfg.stop_strings) max_stop_len = std::max(max_stop_len, sv.size());
+            const size_t stop_holdback = (max_stop_len > 0) ? (max_stop_len - 1) : 0;
 
             while (true) {
                 std::cout << "\n> " << std::flush;
@@ -971,73 +993,85 @@ int main(int argc, char** argv) {
                 if (user_line == "/quit" || user_line == "/exit") break;
                 if (user_line == "/reset") {
                     engine->reset_kv();
-                    history.clear();
-                    first_turn = true;
+                    if (draft_engine) draft_engine->reset_kv();
+                    chat_prefix_cache.clear();
+                    messages.clear();
+                    messages.push_back({"system", sys_text, {}, ""});
                     std::cerr << "[spherelut-chat] KV cache cleared.\n";
                     continue;
                 }
                 if (user_line.empty()) continue;
 
-                std::string turn_str;
-                if (first_turn) {
-                    turn_str = "<|im_start|>system\n" + sys_text + "<|im_end|>\n";
-                    first_turn = false;
-                }
-                turn_str += "<|im_start|>user\n" + user_line + "<|im_end|>\n<|im_start|>assistant\n";
-                auto turn_ids = tokenizer.encode(turn_str, true);
-                if (engine->current_pos() + static_cast<int>(turn_ids.size()) + n_predict >= opts.max_context) {
-                    std::cerr << "[spherelut-chat] Context limit reached; resetting KV cache.\n";
-                    engine->reset_kv();
-                    history.clear();
-                    turn_str = "<|im_start|>system\n" + sys_text + "<|im_end|>\n<|im_start|>user\n"
-                             + user_line + "<|im_end|>\n<|im_start|>assistant\n";
-                    turn_ids = tokenizer.encode(turn_str, true);
-                }
+                messages.push_back({"user", user_line, {}, ""});
+                std::string full_prompt = tokenizer.format_chatml(messages, true);
+                auto turn_prompt_ids = tokenizer.encode(full_prompt, true);
 
-                history.insert(history.end(), turn_ids.begin(), turn_ids.end());
-                std::vector<float> logits;
-                auto t_p0 = std::chrono::steady_clock::now();
-                int32_t next_tok = 0;
-                if (sampling.is_pure_greedy()) {
-                    next_tok = engine->prefill_greedy(turn_ids);
-                } else {
-                    engine->prefill(turn_ids, logits);
-                    next_tok = sampler.sample(logits, history);
-                }
-                double p_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
-
-                slm::BpeTokenizer::StreamDecoder dec(tokenizer, true);
-                auto t_g0 = std::chrono::steady_clock::now();
-                int gen_n = 0;
-                for (int step = 0; step < n_predict; ++step) {
-                    if (step > 0) {
-                        if (sampling.is_pure_greedy()) next_tok = engine->decode_step_greedy(next_tok);
-                        else { engine->decode_step(next_tok, logits); next_tok = sampler.sample(logits, history); }
+                // Drop oldest (user, assistant) pairs while preserving system message if approaching max_context
+                while (static_cast<int>(turn_prompt_ids.size()) + 64 >= chat_max_ctx && messages.size() > 2) {
+                    messages.erase(messages.begin() + 1);
+                    if (messages.size() > 2 && messages[1].role == "assistant") {
+                        messages.erase(messages.begin() + 1);
                     }
-                    if (tokenizer.is_eos(next_tok)) break;
-                    ++gen_n;
-                    history.push_back(next_tok);
-                    std::string chunk = dec.push(next_tok);
-                    if (!chunk.empty()) std::cout << chunk << std::flush;
+                    full_prompt = tokenizer.format_chatml(messages, true);
+                    turn_prompt_ids = tokenizer.encode(full_prompt, true);
                 }
-                std::cout << dec.flush() << "\n" << std::flush;
-                double g_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_g0).count();
-                // Feed <|im_end|>\n into KV cache so multi-turn boundaries stay clean
-                auto end_ids = tokenizer.encode("<|im_end|>\n", true);
-                if (!end_ids.empty() && engine->current_pos() + static_cast<int>(end_ids.size()) < opts.max_context) {
-                    (void)engine->prefill_greedy(end_ids);
-                    history.insert(history.end(), end_ids.begin(), end_ids.end());
+                if (static_cast<int>(turn_prompt_ids.size()) >= chat_max_ctx) {
+                    std::cerr << "[spherelut-chat] Turn exceeds max_context (" << chat_max_ctx << "); skipping.\n";
+                    messages.pop_back();
+                    continue;
                 }
-                double g_tps = (gen_n > 1 && g_ms > 0.0) ? ((gen_n - 1) / (g_ms * 1e-3)) : 0.0;
+
+                slm::SpecDecodeConfig turn_scfg = spec_cfg;
+                turn_scfg.ignore_eos = false;
+                turn_scfg.prefix_cache = &chat_prefix_cache;
+                slm::SpecGrammarDecoder dec(
+                    *engine, draft_engine.get(), &tokenizer,
+                    has_grammar_cli ? &cli_grammar : nullptr,
+                    sampling, turn_scfg);
+
+                slm::BpeTokenizer::StreamDecoder sdec(tokenizer, true);
+                std::string pending_buf;
+                size_t streamed_bytes = 0;
+                auto res = dec.generate(turn_prompt_ids, n_predict, [&](int32_t tid) {
+                    std::string chunk = sdec.push(tid);
+                    if (chunk.empty()) return;
+                    pending_buf += chunk;
+                    if (pending_buf.size() > stop_holdback) {
+                        size_t safe_n = slm::utf8_safe_prefix_len(pending_buf, pending_buf.size() - stop_holdback);
+                        if (safe_n > 0) {
+                            std::cout.write(pending_buf.data(), static_cast<std::streamsize>(safe_n));
+                            std::cout << std::flush;
+                            pending_buf.erase(0, safe_n);
+                            streamed_bytes += safe_n;
+                        }
+                    }
+                });
+                if (res.decoded_text.size() > streamed_bytes) {
+                    std::cout.write(
+                        res.decoded_text.data() + streamed_bytes,
+                        static_cast<std::streamsize>(res.decoded_text.size() - streamed_bytes));
+                }
+                std::cout << "\n" << std::flush;
+
+                messages.push_back({"assistant", res.decoded_text, {}, ""});
+
+                int gen_n = res.stats.tokens_generated;
+                double g_tps = (gen_n > 1 && res.stats.decode_ms > 0.0)
+                    ? ((gen_n - 1) / (res.stats.decode_ms * 1e-3)) : 0.0;
+                int prefill_new = static_cast<int>(turn_prompt_ids.size()) - res.stats.kv_prefix_reused_tokens;
                 std::cerr << std::fixed << std::setprecision(1)
-                          << "[prefill " << turn_ids.size() << " tok in " << p_ms << " ms | gen "
-                          << gen_n << " tok @ " << g_tps << " tok/s | ctx=" << engine->current_pos() << "]\n";
+                          << "[prefill +" << prefill_new << " tok (reused " << res.stats.kv_prefix_reused_tokens
+                          << ") in " << res.stats.prefill_ms << " ms | gen "
+                          << gen_n << " tok @ " << g_tps << " tok/s | acc "
+                          << res.stats.draft_tokens_accepted << "/" << res.stats.draft_tokens_proposed
+                          << " | ctx=" << engine->current_pos() << "]\n";
             }
             return 0;
         }
 
-        // Mode C: Standard CLI Inference (+ v2 SpecGrammarDecoder when grammar or speculation is active!)
-        const bool use_v2_cli = has_grammar_cli || spec_cfg.draft_k > 0 || draft_engine != nullptr
+        // Mode C: Standard CLI Inference (+ v2 SpecGrammarDecoder when grammar, stop, or speculation is active!)
+        const bool use_v2_cli = has_grammar_cli || !spec_cfg.stop_strings.empty()
+                             || spec_cfg.draft_k > 0 || draft_engine != nullptr
                              || spec_cfg.debug_rollback_offset != 0 || spec_cfg.debug_ratio_mismatch;
         if (use_v2_cli && dump_logits_path.empty()) {
             spec_cfg.ignore_eos = ignore_eos || !has_prompt_text;
@@ -1048,6 +1082,11 @@ int main(int argc, char** argv) {
                 sampling, spec_cfg);
             std::string generated_text;
             std::unique_ptr<slm::BpeTokenizer::StreamDecoder> sdec;
+            size_t max_stop_cli = 0;
+            for (const auto& sv : spec_cfg.stop_strings) max_stop_cli = std::max(max_stop_cli, sv.size());
+            const size_t stop_hold_cli = (max_stop_cli > 0) ? (max_stop_cli - 1) : 0;
+            std::string pending_cli;
+            size_t streamed_cli_bytes = 0;
             if (has_prompt_text && tokenizer.is_loaded()) {
                 sdec = std::make_unique<slm::BpeTokenizer::StreamDecoder>(tokenizer, true);
             }
@@ -1055,20 +1094,29 @@ int main(int argc, char** argv) {
                 if (sdec) {
                     std::string ch = sdec->push(tid);
                     if (!ch.empty()) {
-                        generated_text += ch;
-                        std::cout << ch << std::flush;
+                        pending_cli += ch;
+                        if (pending_cli.size() > stop_hold_cli) {
+                            size_t safe_n = slm::utf8_safe_prefix_len(pending_cli, pending_cli.size() - stop_hold_cli);
+                            if (safe_n > 0) {
+                                std::cout.write(pending_cli.data(), static_cast<std::streamsize>(safe_n));
+                                std::cout << std::flush;
+                                pending_cli.erase(0, safe_n);
+                                streamed_cli_bytes += safe_n;
+                            }
+                        }
                     }
                 }
             });
             if (sdec) {
-                std::string tail = sdec->flush();
-                if (!tail.empty()) {
-                    generated_text += tail;
-                    std::cout << tail << std::flush;
+                if (res.decoded_text.size() > streamed_cli_bytes) {
+                    std::cout.write(
+                        res.decoded_text.data() + streamed_cli_bytes,
+                        static_cast<std::streamsize>(res.decoded_text.size() - streamed_cli_bytes));
                 }
                 std::cout << "\n" << std::flush;
+                generated_text = res.decoded_text;
             } else if (tokenizer.is_loaded()) {
-                generated_text = tokenizer.decode(res.generated_ids, true);
+                generated_text = res.decoded_text;
             }
             double gen_tok_s = (res.generated_ids.size() > 1 && res.stats.decode_ms > 0.0)
                 ? (static_cast<double>(res.generated_ids.size() - 1) / (res.stats.decode_ms * 1e-3))

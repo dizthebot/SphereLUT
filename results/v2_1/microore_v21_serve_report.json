@@ -1,0 +1,165 @@
+{
+  "status": "ok",
+  "model": "results\\v2_1\\qwen25_7b_instruct_k4_5st_2.56b_qat.slm",
+  "backend": "cuda",
+  "http_400_ref_rejected": true,
+  "http_400_dfa_explosion_rejected": true,
+  "kv_isolation_bit_exact": true,
+  "live_tasks_total": 4,
+  "live_tasks_trusted": 4,
+  "negative_controls_passed": true,
+  "v21_agentic_gates": {
+    "http_400_bad_tool_schema": true,
+    "http_400_tools_plus_response_format": true,
+    "live_tools_required_pass": true,
+    "live_tools_auto_pass": true,
+    "live_tools_none_adversarial_zero_leak": true,
+    "live_multiturn_tool_response_pass": true,
+    "live_stop_truncation_pass": true,
+    "prefix_cache_reused_tokens": 190,
+    "prefix_cache_partial_lcp_stale_tail_exact": true
+  },
+  "live_records": [
+    {
+      "id": "live_0",
+      "parsed": {
+        "intermediate_y": 17,
+        "final_z": 51
+      },
+      "expected": {
+        "intermediate_y": 17,
+        "final_z": 51
+      },
+      "raw_content": "<think>\nx = 12\ny = 12 + 5 = 17\nz = 17 * 3 = 51\n</think>\n{\"intermediate_y\":17,\"final_z\":51}",
+      "microore_verdict": {
+        "id": "live_0",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    },
+    {
+      "id": "live_1",
+      "parsed": {
+        "intermediate_y": 28,
+        "final_z": 56
+      },
+      "expected": {
+        "intermediate_y": 28,
+        "final_z": 56
+      },
+      "raw_content": "<think>\nx = 20\ny = 20 + 8 = 28\nz = 28 * 2 = 56\n</think>\n{\"intermediate_y\":28,\"final_z\":56}",
+      "microore_verdict": {
+        "id": "live_1",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    },
+    {
+      "id": "live_2",
+      "parsed": {
+        "intermediate_y": 16,
+        "final_z": 64
+      },
+      "expected": {
+        "intermediate_y": 16,
+        "final_z": 64
+      },
+      "raw_content": "<think>\nx = 7\ny = 7 + 9 = 16\nz = 16 * 4 = 64\n</think>\n{\"intermediate_y\":16,\"final_z\":64}",
+      "microore_verdict": {
+        "id": "live_2",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    },
+    {
+      "id": "live_3",
+      "parsed": {
+        "intermediate_y": 21,
+        "final_z": 105
+      },
+      "expected": {
+        "intermediate_y": 21,
+        "final_z": 105
+      },
+      "raw_content": "<think>\nx = 15\ny = 15 + 6 = 21\nz = 21 * 5 = 105\n</think>\n{\"intermediate_y\":21,\"final_z\":105}",
+      "microore_verdict": {
+        "id": "live_3",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    }
+  ],
+  "control_verdicts": {
+    "ctrl_trusted": {
+      "id": "ctrl_trusted",
+      "label": "TRUSTED",
+      "overall_trusted": true,
+      "assumptions_consistent": true,
+      "entailment_valid": true,
+      "premise_grounded": true,
+      "first_error_status": null,
+      "first_countermodel": null,
+      "qed_verified": true
+    },
+    "ctrl_vacuous_contradiction": {
+      "id": "ctrl_vacuous_contradiction",
+      "label": "VACUOUS_CONTRADICTION",
+      "overall_trusted": false,
+      "assumptions_consistent": false,
+      "entailment_valid": false,
+      "premise_grounded": null,
+      "first_error_status": "VACUOUS_CONTRADICTION",
+      "first_countermodel": null,
+      "qed_verified": false
+    },
+    "ctrl_false_claim": {
+      "id": "ctrl_false_claim",
+      "label": "FALSE_CLAIM",
+      "overall_trusted": false,
+      "assumptions_consistent": true,
+      "entailment_valid": false,
+      "premise_grounded": true,
+      "first_error_status": "FALSE_CLAIM",
+      "first_countermodel": {
+        "x": 12,
+        "y": 17
+      },
+      "qed_verified": false
+    },
+    "ctrl_premise_misgrounded": {
+      "id": "ctrl_premise_misgrounded",
+      "label": "PREMISE_MISGROUNDED",
+      "overall_trusted": false,
+      "assumptions_consistent": true,
+      "entailment_valid": true,
+      "premise_grounded": false,
+      "first_error_status": "PREMISE_MISGROUNDED",
+      "first_countermodel": null,
+      "qed_verified": true
+    }
+  }
+}

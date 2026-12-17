@@ -19,7 +19,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, subprocess, sys
           files = subprocess.check_output(["git", "ls-files"]).decode("utf-8").splitlines()
-          bad = [f for f in files if not f.endswith((".bin", ".npz")) and b"\r" in pathlib.Path(f).read_bytes()]
+          bad = [f for f in files if not f.endswith((".bin", ".npz", ".pdf")) and b"\r" in pathlib.Path(f).read_bytes()]
           if bad:
               print("CRLF detected in tracked text files:", bad, file=sys.stderr)
               sys.exit(1)
@@ -46,7 +46,7 @@ jobs:
               exit 1
             fi
           done
-          for neg in neg/neg_false_kerdock_dim3.lean neg/neg_false_mse_order.lean neg/neg_false_ratio_mismatch_draft.lean neg/neg_false_jump_across_branch.lean; do
+          for neg in neg/neg_false_kerdock_dim3.lean neg/neg_false_mse_order.lean neg/neg_false_ratio_mismatch_draft.lean neg/neg_false_jump_across_branch.lean neg/neg_false_prefix_mismatch_reuse.lean; do
             if lake env lean "$neg"; then
               echo "ERROR: negative control $neg unexpectedly passed typechecking"
               exit 1
@@ -72,4 +72,4 @@ jobs:
           python3 -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           python3 -m pip install -e ".[dev]"
           ruff check src scripts tests
-          SPHERELUT_CLI_BIN="$PWD/build/spherelut-cli" SPHERELUT_BENCH_BIN="$PWD/build/spherelut-bench" pytest -q tests/test_stage0_math.py tests/test_eval_and_kv.py tests/test_stage5_streaming.py tests/test_stage5_qat.py tests/test_stage5_runtime.py tests/test_spec_grammar_cpu.py
+          SPHERELUT_CLI_BIN="$PWD/build/spherelut-cli" SPHERELUT_BENCH_BIN="$PWD/build/spherelut-bench" pytest -q tests/test_stage0_math.py tests/test_eval_and_kv.py tests/test_stage5_streaming.py tests/test_stage5_qat.py tests/test_stage5_runtime.py tests/test_spec_grammar_cpu.py tests/test_v21_agentic_cpu.py

@@ -1,6 +1,6 @@
-\documentclass[10pt,letterpaper]{article}
+\documentclass[9pt,letterpaper]{article}
 
-\usepackage{jdendres-report}
+\usepackage[nature]{jdendres-report}
 
 \renewcommand{\topfraction}{0.90}
 \renewcommand{\bottomfraction}{0.85}
@@ -8,46 +8,42 @@
 \renewcommand{\floatpagefraction}{0.75}
 
 \hypersetup{
-  pdftitle={SphereLUT v2.0.0: Dequantization-Free K(4) Inference, Speculative Pairing, Canonical-BPE Grammar Decoding, and Lean 4 Proofs},
+  pdftitle={SphereLUT v2.1.0: Dequantization-Free K(4) Instruct Inference, Agentic Tool-Calling, Prefix-Cache, Speculative Grammar Decoding, and Lean 4 Proofs},
   pdfauthor={Jordan D. Endres}
 }
 
-\jdCategory{LATTICE LLM RUNTIME, SPECULATIVE GRAMMAR \& FORMAL VERIFICATION REPORT}
-\jdVersion{v2.0.0}
-\jdDate{December 15, 2026}
-\jdRunningTitle{SphereLUT v2.0.0 (\texttt{SpecGrammarLUT}): Lattice-Native LLM \& Verified Constrained Decoding}
-\jdTitle{SphereLUT and \texttt{SpecGrammarLUT}: Dequantization-Free $K(4)$ Lattice-Native LLM Inference, Speculative Pairing, Canonical-BPE Constrained Decoding, and Lean~4 Formal Verification}
+\jdCategory{LATTICE LLM RUNTIME, AGENTIC GRAMMAR \& FORMAL VERIFICATION}
+\jdVersion{v2.1.0}
+\jdDate{December 16, 2026}
+\jdVerify{26 Lean~4.36.0 Thms $\cdot$ 5 Neg.\ Controls}
+\jdLicense{MIT / Apache-2.0 / CC0 / CC-BY-4.0}
+\jdMetric{384.7 tok/s Tools $\cdot$ 28.8$\times$ TTFT $\cdot$ 304.9 tok/s 7B}
+\jdRunningTitle{SphereLUT v2.1.0 (\texttt{SpecGrammarLUT}): Lattice-Native Instruct LLM \& Agentic Runtime}
+\jdTitle{SphereLUT and \texttt{SpecGrammarLUT}: Dequantization-Free $K(4)$ Lattice-Native LLM Inference, Agentic Tool-Calling, Prefix-Cache, Canonical-BPE Constrained Decoding, and Lean~4 Formal Verification}
 \jdRepo{https://github.com/inSeas0n/SphereLUT}{github.com/inSeas0n/SphereLUT}
-\jdDoi{https://doi.org/10.5281/zenodo.25228920}{10.5281/zenodo.25228920}
+\jdDoi{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}
 \jdWeb{https://jordanendres.com/spherelut}{jordanendres.com/spherelut}
+\jdSummary{Low-bit post-training quantization for large language models typically unpacks weights into floating-point registers prior to matrix multiplication, paying dequantization overhead while sacrificing vector-quantization shaping gain; conversely, naive symmetric sub-2-bit weight-and-activation lattice quantization fails catastrophically (Stage~2 falsification across 91 runs: \texttt{GO=0}, \texttt{PIVOT=9}, \texttt{KILL=82}). Here we present \textbf{SphereLUT v2.1.0} (\texttt{SpecGrammarLUT}), a zero-Python, zero-dependency C++20 lattice-native LLM runtime pairing zero-multiply algebraic Kerdock $K(4) = N_{16}$ ($8\times\mathrm{FWHT}_{16}$) lookup tables, Paley-I/Cayley rotations, LDLQ-anchored Group STE QAT, \texttt{OptLR32 1.0b} MIPS \texttt{lm\_head} pruning ($14.6\times$), and 16-split \texttt{kvhist20} FlashDecoding ($7.51\times$ KV reduction) with exact speculative pairing, Canonical-BPE Byte-DFA constrained decoding, Fused $F+D$ jump-forward verification, Natural-EOS CRANE phased reasoning, OpenAI agentic tool-calling (\texttt{tools}/\texttt{tool\_choice}/\texttt{parallel\_tool\_calls}), and opt-in zero-VRAM LCP \texttt{--prefix-cache}. On an RTX~4070~Ti~SUPER, standalone base 7B decode spans 304.9~tok/s (1.56~bpd) to 215.2~tok/s (2.56~bpd) and v2.0.0 base JSON hits 260.8~tok/s ($3.12\times$--$3.64\times$ \texttt{llama.cpp}); in v2.1.0, pairing \texttt{Qwen2.5-7B-Instruct 5x~K(4)} with a distilled \texttt{0.70~GiB} \texttt{0.5B-Instruct 8x~K(4)} draft achieves \textbf{384.7~tok/s} tool-calling ($2.562\times$ plain 7B; $2.05\times$--$3.13\times$ standalone \texttt{llama.cpp}), \textbf{28.78$\times$} multi-turn TTFT reduction (2,771 reused tokens), \textbf{100.0\%} tool schema validity (\textbf{93.75\%} exact tool accuracy, beating exact BF16 92.19\% and all \texttt{llama.cpp} quants), \textbf{+96.88~pp} CRANE recovery ($0.0\%\to 96.9\%$), 50/50 valid JSON schemas (BF16 39/50), 0 greedy mismatches, and \textbf{26} pure \texttt{Init/Std}-only Lean~4.36.0 theorems plus \textbf{5} failing negative controls.}
 
 \begin{document}
 \jdMakeTitle
 
-\begin{jdabstract}
-\fontsize{8.35}{11.35}\selectfont
-Low-bit post-training quantization (PTQ) for large language models typically unpacks compressed weights back into floating-point registers prior to matrix multiplication, paying dequantization ALU overhead while sacrificing vector-quantization (VQ) shaping gain. Conversely, naive symmetric weight-and-activation (W+A) lattice quantization fails catastrophically on modern Transformers: in our falsification audit across \texttt{Qwen2.5-1.5B}, \texttt{Qwen2.5-3B}, and \texttt{SmolLM2-1.7B} (91 configurations), pure sub-2-bit W+A and naive PTQ suffered an explicit \textbf{Stage~2 Kill} (\texttt{GO=0}, \texttt{PIVOT=9}, \texttt{KILL=82}).
-
-We present \textbf{SphereLUT v2.0.0} (\texttt{SpecGrammarLUT}), an end-to-end dequantization-free lattice-native LLM architecture, quantization-aware training (QAT) pipeline, Lean~4.36.0 formal verification suite, and standalone zero-Python, zero-dependency C++20 runtime (\texttt{github.com/inSeas0n/SphereLUT}). Our system combines: (i) multi-stage antipodal spherical codebooks (\texttt{8D-MultiShell-128} and zero-multiply algebraic Kerdock $K(4) = N_{16}$ via $8\times\mathrm{FWHT}_{16}$ LUTs and a 56-byte Dual-Bent inner-product algebra); (ii) Paley-I Kronecker--Hadamard and Hessian-Cayley rotations, Group-FP8 Block-LDLQ initialization, and LDLQ-Anchored Direct E2E Group STE QAT over 4.19M zero-leakage tokens; (iii) \texttt{OptLR32 1.0b} MIPS \texttt{lm\_head} pruning ($14.6\times$ active head compression), 16-split \texttt{kvhist20} KV attention ($7.51\times$ KV reduction), fused zero-cuBLAS \texttt{sm\_89} WMMA prefill ($4.09\times$--$5.74\times$), built-in Qwen2.5 BPE tokenization (203/203 exact), ChatML REPL, loopback OpenAI HTTP/SSE serving, and x86 SHA-NI; and (iv) \textbf{v2.0.0 \texttt{SpecGrammarLUT}}: exact speculative decoding, Canonical-BPE Byte-DFA JSON-Schema/regex constrained decoding, deterministic $|M(s)|=1$ Jump-Forward Fused $F+D$ verification, sparse active-row BF16 \texttt{lm\_head}, and CRANE \texttt{<think>...</think>} phased reasoning.
-
-Following a second honest silicon falsification---where zero-shot and Matryoshka-QAT truncated-stage self-speculation peaked at $\alpha_{\mathrm{acc}}=0.2400$ and $0.720\times$ wall speed (\texttt{SELF\_SPEC\_FALSIFIED})---our pre-committed Branch~1C pivot pairs \texttt{Qwen2.5-7B 5x~K(4)} (exact \texttt{fp16} \texttt{lm\_head}) with a distilled \texttt{0.6977~GiB} \texttt{Qwen2.5-0.5B 8x~K(4)} \texttt{.slm} v1 draft ($3.85$~GiB combined peak VRAM). On an RTX~4070~Ti~SUPER (504~GB/s, quiescent 5-repeat medians), standalone 7B decode spans \textbf{304.87~tok/s} at 1.56~bpd (\texttt{3x~K(4)}) to \textbf{215.21~tok/s} at 2.56~bpd (\texttt{5x~K(4)}, WT2 Half 7.2325), beating \texttt{llama.cpp} on both speed and perplexity; on an 8-core Ryzen~7~9800X3D (AVX-512), 7B hits \textbf{25.94--39.72~tok/s} ($1.57\times$--$2.94\times$). In \textbf{v2.0.0}, \texttt{SpeculativePairEngine} delivers \textbf{1.503$\times$} free-text speedup (236.82 vs.\ 157.53~tok/s), \textbf{1.812$\times$} structured JSON+CRANE speedup (256.20 vs.\ 141.37~tok/s), and \textbf{260.83~tok/s} JSON-only---\textbf{3.12$\times$--3.64$\times$ faster} than \texttt{llama.cpp --json-schema} (\texttt{IQ2\_XS}/\texttt{Q2\_K}/\texttt{Q4\_K\_M}: 83.48/75.52/71.63~tok/s) with \textbf{0} greedy mismatches, \textbf{50/50 (100.0\%)} live JSON validity (0 non-canonical BPE emissions), \textbf{+90.62~pp} CRANE reasoning recovery ($6.25\% \to 96.88\%$, $N=64$), \textbf{4/4 \texttt{TRUSTED}} live Z3 \texttt{MicroOre~v2} HTTP verification, and \textbf{20 pure \texttt{Init/Std}-only Lean~4.36.0 theorems + 4 failing negative controls} (0 \texttt{sorryAx}, 0 custom axioms).
-\end{jdabstract}
-
-\jdkpistrip
-  {304.9 tok/s}{7B 3$\times$K(4) sm\_89 (0-mul)}
-  {260.8 tok/s}{3.12--3.64$\times$ llama.cpp JSON}
-  {+90.6 pp}{CRANE 6.25\% $\to$ 96.88\%}
-  {20 Lean 4}{Init/Std \textperiodcentered\ 4 neg controls}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\naturefullwidth]{assets/fig1_spherelut_hybrid.pdf}
+  \jdcaptiontwo{Zero-multiply $K(4)$ spherical-code lookup architecture, rate--perplexity progression, and v2.0.0 base structured decoding throughput.}{\textbf{a}, Nano Banana~3 cutaway studio plate of the $K(4)$ geodesic codebook sphere and 56-byte dual-bent accumulation core transitioning left-to-right into the three-stage \texttt{SpecGrammarLUT} pipeline (Paley-I/$\mathrm{FWHT}_{16}$ LUT precomputation, LDLQ+Group STE QAT $K(4)$ gathers, and Canonical-BPE Byte-DFA + Fused $F{+}D$ + CRANE decoding). \textbf{b}, WikiText-2 Half perplexity versus effective weight rate (bpd) on \texttt{Qwen/Qwen2.5-7B}, showing Stage~5.2 SphereLUT QAT strictly outperforming \texttt{llama.cpp} GGUFs at matched bitrates against the BF16 reference (6.15). \textbf{c}, Quiescent 5-repeat RTX~4070~Ti~SUPER base decoding throughput (tok/s) comparing SphereLUT v2.0.0 against \texttt{llama.cpp --json-schema} ($3.12\times$--$3.64\times$ faster).}
+  \label{fig:spherelut_hero}
+\end{figure*}
 
 \section{Introduction and Dual-Falsification Scientific Arc}
 
-Memory bandwidth dominates single-batch autoregressive LLM decoding ($B=1$), while production agent pipelines compound that bottleneck with strict JSON-Schema constrained decoding and multi-step reasoning. Conventional weight-only quantizers such as GGUF \texttt{IQ2\_XXS}/\texttt{Q2\_K}/\texttt{Q4\_K\_M} reduce DRAM traffic, yet still dequantize weights into floating-point registers prior to fused multiply-add (FMA) execution and pay heavy per-token grammar masking overhead. Lookup-table (LUT) vector quantization avoids per-weight dequantization altogether: given an activation vector $x \in \mathbb{R}^K$ partitioned into $d$-dimensional blocks, we precompute exact inner products $\langle x_b, c_k \rangle$ against a shared codebook $\{c_k\}_{k=0}^{C-1}$ once per token, reducing $y = W x$ to table gathers and additions.
+Memory bandwidth dominates single-batch autoregressive LLM decoding ($B=1$), while production agent pipelines compound that bottleneck with strict JSON-Schema constrained decoding and multi-step reasoning. Conventional weight-only quantizers such as GGUF \texttt{IQ2\_XXS}/\texttt{Q2\_K}/\texttt{Q4\_K\_M} reduce DRAM traffic, yet still dequantize weights into floating-point registers prior to fused multiply-add (FMA) execution and pay heavy per-token grammar masking overhead. Lookup-table (LUT) vector quantization avoids per-weight dequantization altogether (Fig.~\ref{fig:spherelut_hero}a): given an activation vector $x \in \mathbb{R}^K$ partitioned into $d$-dimensional blocks, we precompute exact inner products $\langle x_b, c_k \rangle$ against a shared codebook $\{c_k\}_{k=0}^{C-1}$ once per token, reducing $y = W x$ to table gathers and additions.
 
 \begin{jdcallout}{Two Pre-Committed Honest Falsifications Guiding the Architecture}
 A rigorous systems study must test where appealing heuristics \emph{fail} before scaling:
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
   \item \textbf{Stage~2 PTQ Kill (\texttt{GO=0, PIVOT=9, KILL=82}):} Across 91 runs on \texttt{SmolLM2-1.7B}, \texttt{Qwen2.5-1.5B}, and \texttt{Qwen2.5-3B}, symmetric sub-2-bit W+A quantization suffered multiplicative noise excess $(1+D_W)(1+D_A)-1 > D_W+D_A$ ($>3\times 10^4$ WT2 PPL), while unbiased estimators ($\gamma=1$) blew up residual norms $4.1\times$--$208\times$ across 32 layers. KKT optimality for $M \gg B=1$ proved bit budget must stay in full-precision activation LUTs while weights compress into rotated multi-stage spherical codes.
-  \item \textbf{v2.0.0 KG0 Self-Speculation Kill (\texttt{SELF\_SPEC\_FALSIFIED}):} Truncating a 28-layer \texttt{5x~K(4)} model to $d \in \{1,2,3\}$ Kerdock stages and $L \in \{14,21,28\}$ active layers---even after bounded Stage~6 Matryoshka QAT ($d=3, L=21$, 339,968 zero-leakage tokens, WT2 Half $7.2325 \to 7.2321$)---peaked at $\alpha_{\mathrm{acc}}=0.2400$, $\hat{r}=0.4195$, and $s_{\mathrm{free}}=0.720\times$ (0/8 configs passed $1.20\times$). Triggering our pre-committed Branch~1C pivot to a distilled \texttt{0.6977~GiB} \texttt{0.5B 8x~K(4)} draft immediately lifted $\alpha_{\mathrm{acc}}$ to $0.7148$ ($\hat{r}=0.1611$) and delivered $1.503\times$ free-text and $1.919\times$ JSON-only speedups ($3.12\times$--$3.64\times$ over \texttt{llama.cpp --json-schema}).
+  \item \textbf{v2.0.0 KG0 Self-Speculation Kill (\texttt{SELF\_SPEC\_FALSIFIED}):} Truncating a 28-layer \texttt{5x~K(4)} model to $d \in \{1,2,3\}$ Kerdock stages and $L \in \{14,21,28\}$ active layers---even after bounded Stage~6 Matryoshka QAT ($d=3, L=21$, 339,968 zero-leakage tokens, WT2 Half $7.2325 \to 7.2321$)---peaked at $\alpha_{\mathrm{acc}}=0.2400$, $\hat{r}=0.4195$, and $s_{\mathrm{free}}=0.720\times$ (0/8 configs passed $1.20\times$). Triggering our pre-committed Branch~1C pivot to a distilled \texttt{0.6977~GiB} \texttt{0.5B 8x~K(4)} draft immediately lifted $\alpha_{\mathrm{acc}}$ to $0.7148$ ($\hat{r}=0.1611$) and delivered $1.503\times$ free-text and $1.919\times$ JSON-only speedups ($3.12\times$--$3.64\times$ over \texttt{llama.cpp --json-schema}), and in v2.1.0 generalizes to \texttt{Qwen2.5-7B-Instruct} at $384.7$~tok/s tool-calling ($2.562\times$ plain 7B).
 \end{enumerate}
 \end{jdcallout}
 
@@ -57,36 +53,43 @@ A rigorous systems study must test where appealing heuristics \emph{fail} before
 
 Every linear layer weight matrix $W \in \mathbb{R}^{M \times K}$ is partitioned into groups of $g = 128$ columns (carrying one OCP FP8 \texttt{E4M3FN} scale $s_{r,g}$, costing $8/128 = 0.0625$~bpd metadata) and subdivided into blocks of dimension $d \in \{8, 16\}$. Each block $w \in \mathbb{R}^d$ is represented as an $m$-stage signed residual sum over a shared antipodal unit-sphere codebook $\mathcal{C} = \{c_0, \dots, c_{127}\} \subset S^{d-1}$ with stage gains $\gamma_0, \dots, \gamma_{m-1} > 0$:
 \begin{equation}
-  \widehat{w} = s_{r,g} \sum_{t=0}^{m-1} \gamma_t \, \sigma_t \, c_{k_t}, \qquad \sigma_t \in \{-1, +1\},\quad k_t \in \{0,\dots,127\},
+  \begin{aligned}
+  \widehat{w} &= s_{r,g} \sum_{t=0}^{m-1} \gamma_t \, \sigma_t \, c_{k_t}, \\
+  &\quad \sigma_t \in \{-1, +1\},\; k_t \in \{0,\dots,127\},
+  \end{aligned}
 \end{equation}
 packed into exactly one byte per stage ($\text{code}_t = k_t \mid (\mathbf{1}_{\sigma_t = -1} \ll 7)$). Thus the exact effective body rate is $b_{\mathrm{eff}} = 8m/d + 0.0625$~bpd:
 \begin{itemize}
   \item \textbf{\texttt{8D-MultiShell-128} ($d=8$):} Trained 128-line spherical codebook giving \texttt{2.0625~bpd} ($m=2$, Gaussian SQNR $9.781$~dB) and \texttt{2.8125~bpd} ($m=3$, \texttt{8D-MultiShell-2.75b}).
   \item \textbf{Algebraic Kerdock $K(4) = N_{16}$ ($d=16$):} The 128 antipodal lines of the Nordstrom--Robinson code $N_{16}$ decompose into 8 mutually unbiased Sylvester $H_{16}$ Hadamard bases indexed by 8 quadratic bent-function coset masks \texttt{kMask[0..7]} $\in \mathbb{F}_2^{16}$:
   \begin{equation}
-    c(s, r, j)_x = \tfrac{1}{4}(-1)^{s \oplus q_r(x) \oplus \langle j, x \rangle_{\mathbb{F}_2}}, \qquad r \in \{0,\dots,7\},\; j, x \in \{0,\dots,15\}.
+    \begin{aligned}
+    c(s, r, j)_x &= \tfrac{1}{4}(-1)^{s \oplus q_r(x) \oplus \langle j, x \rangle_{\mathbb{F}_2}}, \\
+    &\quad r \in \{0,\dots,7\},\; j, x \in \{0,\dots,15\}.
+    \end{aligned}
   \end{equation}
-  All 128 LUT entries for a 16-D input block $x_b$ compute via $8 \times \mathrm{FWHT}_{16}$ with \textbf{zero floating-point weight multiplications} (only adds, subtracts, and a $\times 0.25$ shift), supporting $m \in \{3, 4, 5, 8\}$ (\texttt{1.5625}--\texttt{4.0625~bpd}, where $m=8$ powers our v2.0.0 0.5B draft).
+  All 128 LUT entries for a 16-D input block $x_b$ compute via $8 \times \mathrm{FWHT}_{16}$ with \textbf{zero floating-point weight multiplications} (only adds, subtracts, and a $\times 0.25$ shift), supporting $m \in \{3, 4, 5, 8\}$ (\texttt{1.5625}--\texttt{4.0625~bpd}, where $m=8$ powers our v2.0/v2.1 0.5B drafts).
 \end{itemize}
 
-\subsection{56-Byte Dual-Bent \texorpdfstring{$K(4)$}{K(4)}, RMS Rescaling, and Speculative Grammar Semantics}
+\subsection{56-Byte Dual-Bent \texorpdfstring{$K(4)$}{K(4)}, RMS Rescaling, and Speculative Agentic Semantics}
 
 For any two $K(4)$ codewords $c(s_w, r_w, j_w)$ and $c(s_a, r_a, j_a)$, their inner product lies strictly in $\{-1,\allowbreak -\tfrac{1}{4},\allowbreak 0,\allowbreak +\tfrac{1}{4},\allowbreak +1\}$. All $256 \times 256 = 65{,}536$ code-to-code inner products collapse into a symmetric \textbf{56-byte} dual-bent table ($28$ unordered coset pairs $\times 16$ bits) that is sharp by Chevalley--Warning: no 3-dimensional $\mathbb{F}_2$-linear subspace of invertible $4\times 4$ skew-symmetric matrices exists over $\mathbb{F}_2$. Similarly, for quantization NSR $N > 0$ ($t = \sqrt{1+N} > 1$), RMS-Matched rescaling ($\gamma = t^{-1}$) preserves exact unit residual variance across arbitrary depth with $\mathrm{MSE}_{\mathrm{MMSE}} < \mathrm{MSE}_{\mathrm{RMS}} < \mathrm{MSE}_{\mathrm{Unbiased}}$, and linear accumulation into a 128-bin codebook histogram $H[k] = \sum_{s : k_s = k} \sigma_s p_s \alpha_s$ computes exact quantized KV value attention $o = \sum_{k=0}^{127} H[k]\, c_k$ without per-token dequantization.
 
-In \textbf{v2.0.0}, we extend formal mechanization to constrained speculative decoding~\cite{leviathan2023speculative}:
+Across \textbf{v2.0.0} and \textbf{v2.1.0}, we extend formal mechanization to constrained speculative and agentic decoding~\cite{leviathan2023speculative}:
 \begin{itemize}
   \item \textbf{T1 (Stateful Masked Leviathan--Kalman Exactness):} Whenever the draft support satisfies $\mathrm{supp}(Q_j) \subseteq M(s_j)$ under exact target probabilities $P_j$ (\texttt{head\_mode=fp16}), masked rejection sampling with residual distribution $\mathrm{norm}(\max(0, P_j - Q_j))$ matches the exact single-step constrained target distribution $P_j|_{M(s_j)}$ across arbitrary multi-step grammar trajectories, including $|M(s_j)| \in \{0, 1\}$.
   \item \textbf{T2 (Jump-Forward Immediate-Prefill $F$ \& Fused $F+D$ Equivalence):} Deterministically emitting forced chains ($|M(s)|=1$) via Immediate-Prefill $F$ or fusing them with the next draft batch $F+D$ is observationally equivalent to single-token constrained execution, including terminal EOS / $|M|=0$ termination.
   \item \textbf{T3--T4 (Orthogonal-Stage RMS Conservation \& KV Rollback Invariance):} Orthogonal multi-stage sums conserve squared prefix variance, and positional KV-cache rollback after draft rejection is invariant to stale-tail overwrites beyond the committed length.
+  \item \textbf{T5a--T5b (v2.1.0 LCP Prefix-KV Soundness \& 7-Phase Tool-Call Automaton):} Dual-engine LCP KV reuse (\texttt{--prefix-cache}) is causally identical to fresh prefill iff tokens agree on $[0, \mathrm{common})$ (with an explicit positive non-soundness theorem under prefix mismatch), and the 7-phase dynamic \texttt{<tool\_call>} automaton preserves exact Fused $F+D$ greedy equivalence, exact multi-step stochastic Leviathan--Kalman marginals, and bounded $\mathrm{toolCallsEmitted} \le \mathrm{maxToolCalls}$ safety under arbitrary generation budgets.
 \end{itemize}
 
 \subsection{Formal Verification in Pure \texttt{Init/Std}-Only Lean~4.36.0}
 
-All \textbf{20 core theorems} across \texttt{DualBentK4Proof.lean} (6), \texttt{RmsRescalingProof.lean} (5), and \texttt{SpecGrammar\allowbreak Proof.lean} (9) are kernel-checked in standalone \texttt{Init/Std}-only Lean~4.36.0 (zero Mathlib, zero \texttt{sorry}, zero \texttt{native\_decide}, zero custom axioms), paired with \textbf{4 failing negative controls} in \texttt{lean/neg/} asserted to fail typechecking in CI (Table~\ref{tab:lean}).
+All \textbf{26 core theorems} across \texttt{DualBentK4Proof.lean} (6), \texttt{RmsRescalingProof.lean} (5), and \texttt{SpecGrammar\allowbreak Proof.lean} (15) are kernel-checked in standalone \texttt{Init/Std}-only Lean~4.36.0 (zero Mathlib, zero \texttt{sorry}, zero \texttt{native\_decide}, zero custom axioms), paired with \textbf{5 failing negative controls} in \texttt{lean/neg/} asserted to fail typechecking in CI (Table~\ref{tab:lean}).
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\caption{All 20 kernel-checked Lean~4.36.0 theorems (\texttt{Init/Std}-only, 0 \texttt{sorryAx}, 0 custom axioms) and 4 failing negative controls.}
+\caption{All 26 kernel-checked Lean~4.36.0 theorems (\texttt{Init/Std}-only, 0 \texttt{sorryAx}, 0 custom axioms) and 5 failing negative controls.}
 \label{tab:lean}
 \footnotesize
 \setlength{\tabcolsep}{3.8pt}
@@ -108,22 +111,21 @@ All \textbf{20 core theorems} across \texttt{DualBentK4Proof.lean} (6), \texttt{
 \texttt{RmsRescaling} & \texttt{kkt\_asymmetric\_rate\_dominance} & $M > B$ KKT optimality implies $D_W > D_A$ ($R_a^* > R_w^*$) \\
 \texttt{RmsRescaling} & \texttt{rms\_exact\_unit\_variance} & Exact variance conservation of RMS-Matched gain $\gamma = q/p$ \\
 \midrule
-\texttt{SpecGrammar} & \texttt{masked\_lk\_step\_exact\_marginal} & T1: Single-step masked Leviathan--Kalman exact marginal \\
-\texttt{SpecGrammar} & \texttt{masked\_lk\_singleton\_and\_empty} & T1: Boundary exactness for $|M|=1$ forced and $|M|=0$ terminal \\
-\texttt{SpecGrammar} & \texttt{masked\_lk\_multistep\_exact} & T1: Multi-step stateful masked speculative distribution identity \\
-\texttt{SpecGrammar} & \texttt{immediate\_prefill\_obs\_equiv} & T2: Immediate-Prefill $F$ observational equivalence to stepwise \\
-\texttt{SpecGrammar} & \texttt{fused\_fd\_obs\_equiv} & T2: Fused $F+D$ jump-forward + draft verification equivalence \\
-\texttt{SpecGrammar} & \texttt{fused\_fd\_terminal\_equiv} & T2: Fused $F+D$ exact termination on EOS / $|M|=0$ states \\
-\texttt{SpecGrammar} & \texttt{prefix\_rms\_squared\_variance\_conservation} & T3: Orthogonal multi-stage squared RMS prefix conservation \\
-\texttt{SpecGrammar} & \texttt{kv\_map\_spec\_rollback\_invariance} & T4: Positional KV-cache rollback invariance after rejection \\
-\texttt{SpecGrammar} & \texttt{kv\_map\_stale\_tail\_overwrite\_safe} & T4: Stale-tail overwrite safety beyond committed KV length \\
+\texttt{SpecGrammar} & \texttt{masked\_lk\_\{step\_exact\_marginal,singleton\_and\_empty,multistep\_exact\}} & T1 (3 thms): Single/multi-step masked L--K exact marginal ($|M|\in\{0,1\}$) \\
+\texttt{SpecGrammar} & \texttt{immediate\_prefill\_obs\_equiv}, \texttt{fused\_fd\_\{obs,terminal\}\_equiv} & T2 (3 thms): Immediate-Prefill $F$ \& Fused $F+D$ equivalence (+ EOS) \\
+\texttt{SpecGrammar} & \texttt{prefix\_rms\_squared\_variance\_conservation} & T3 (1 thm): Orthogonal multi-stage squared RMS prefix conservation \\
+\texttt{SpecGrammar} & \texttt{kv\_map\_\{spec\_rollback\_invariance,stale\_tail\_overwrite\_safe\}} & T4 (2 thms): Positional KV rollback \& stale-tail overwrite invariance \\
+\texttt{SpecGrammar} & \texttt{lcp\_prefix\_kv\_reuse\_sound}, \texttt{dual\_engine\_prefix\_sync\_exact} & T5a (2 thms): Causal soundness \& dual-engine sync of LCP \texttt{--prefix-cache} \\
+\texttt{SpecGrammar} & \texttt{prefix\_mismatch\_not\_sound} & T5a-Counterexample (1 thm): Prefix mismatch strictly breaks causal KV eq \\
+\texttt{SpecGrammar} & \texttt{tool\_phase\_\{fd\_obs\_equiv,lk\_multistep\_exact,max\_calls\_invariant\}} & T5b (3 thms): 7-phase \texttt{<tool\_call>} $F+D$ / L--K exactness \& bounded calls \\
 \midrule
 \texttt{lean/neg/} & \texttt{neg\_false\_\{kerdock\_dim3,mse\_order\}} & v1.x negative controls (rejected by Lean~4.36.0 kernel) \\
 \texttt{lean/neg/} & \texttt{neg\_false\_\{ratio\_mismatch\_draft,jump\_across\_branch\}} & v2.0.0 negative controls: bad draft ratio \& unsafe branch jump \\
+\texttt{lean/neg/} & \texttt{neg\_false\_prefix\_mismatch\_reuse} & v2.1.0 negative control: unsound KV reuse across mismatched prefix \\
 \bottomrule
 \end{tabular}
 }
-\end{table}
+\end{table*}
 
 \section{Rotations, Block-LDLQ, and Sparse-Logit Group STE QAT}
 
@@ -140,12 +142,12 @@ On \texttt{Qwen2.5-7B}, the untied \texttt{lm\_head} ($152{,}064 \times 3{,}584$
 
 \texttt{spherelut-cli} and \texttt{spherelut-bench} compile as pure C++20 with \textbf{zero external runtime libraries} (Windows: \texttt{WS2\_32.dll} + \texttt{KERNEL32.dll} only; zero \texttt{\#include} directives in \texttt{runtime/\allowbreak spherelut\_\allowbreak sm89\_\allowbreak decode.cu}; zero CUDA Toolkit SDK headers):
 \begin{itemize}
-  \item \textbf{\texttt{.slm} v1 Binary Format + x86 SHA-NI:} 256-byte \texttt{SLM1} header with mandatory embedded SHA-256 verification (accelerated $2.0\times$--$4.1\times$ via CPUID-dispatched x86 SHA-NI), zero-copy \texttt{mmap}, and 100\% backward compatibility across v1.0, v1.1, and v2.0.0.
-  \item \textbf{CUDA \texttt{sm\_89} Dynamic NVRTC Backend:} Compiles \texttt{spherelut\_sm89\_decode.cu} dynamically at startup. Supports 32-row coalesced \texttt{uint4}/\texttt{uint2} Split-K LUT GEMV, CUDA Graph capture, fused spill-free \texttt{BM=64, BN=128} inline-PTX \texttt{mma.sync} WMMA prefill ($4.09\times$--$5.74\times$ \texttt{pp512}), 16-split online-softmax \texttt{kvhist20} FlashDecoding, and in v2.0.0: \texttt{head\_dim == 64|128} FlashDecoding (covering 0.5B and 7B), \texttt{gemm\_k4\_g128\_batch4\_kernel} speculative verification, \texttt{gemv/gemm\_k4\_g128\_8st\_kernel}, and zero-SMEM L1-cached \texttt{float4} \texttt{lm\_head\_bf16\_batch\_kernel} with sparse active-row evaluation.
-  \item \textbf{Zen~5 AVX-512 (+ Portable Scalar) \& Built-In BPE/HTTP:} 64-row \texttt{VPERMI2W} LUT tiles across an 8-thread pinned pool plus portable C++20 scalar fallback; built-in 7-branch Unicode Qwen2.5 BPE (\texttt{203/203 = 100.0\%} exact parity in \texttt{231~ms}), sampler, ChatML REPL, and loopback OpenAI HTTP/SSE server (\texttt{/health}, \texttt{/v1/models}, \texttt{/v1/completions}, \texttt{/v1/chat/completions}) supporting \texttt{response\_format} (\texttt{json\_schema}/\texttt{json\_object}), \texttt{crane}, and \texttt{--draft-model} with bit-exact per-request KV isolation.
+  \item \textbf{\texttt{.slm} v1 Binary Format + x86 SHA-NI:} 256-byte \texttt{SLM1} header with mandatory embedded SHA-256 verification (accelerated $2.0\times$--$4.1\times$ via CPUID-dispatched x86 SHA-NI), zero-copy \texttt{mmap}, and 100\% backward compatibility across v1.0, v1.1, v2.0, and v2.1.0.
+  \item \textbf{CUDA \texttt{sm\_89} Dynamic NVRTC Backend:} Compiles \texttt{spherelut\_sm89\_decode.cu} dynamically at startup. Supports 32-row coalesced \texttt{uint4}/\texttt{uint2} Split-K LUT GEMV, CUDA Graph capture, fused spill-free \texttt{BM=64, BN=128} inline-PTX \texttt{mma.sync} WMMA prefill ($4.09\times$--$5.74\times$ \texttt{pp512}), 16-split online-softmax \texttt{kvhist20} FlashDecoding, \texttt{head\_dim == 64|128} FlashDecoding (covering 0.5B and 7B), \texttt{gemm\_k4\_g128\_batch4\_kernel} speculative verification, \texttt{gemv/gemm\_k4\_g128\_8st\_kernel}, and zero-SMEM L1-cached \texttt{float4} \texttt{lm\_head\_bf16\_batch\_kernel} with sparse active-row evaluation.
+  \item \textbf{Zen~5 AVX-512 (+ Portable Scalar) \& Built-In BPE/Agentic HTTP:} 64-row \texttt{VPERMI2W} LUT tiles across an 8-thread pinned pool plus portable C++20 scalar fallback; built-in 7-branch Unicode Qwen2.5 BPE (\texttt{203/203 = 100.0\%} exact parity in \texttt{231~ms}), sampler, ChatML REPL, and loopback OpenAI HTTP/SSE server (\texttt{/health}, \texttt{/v1/models}, \texttt{/v1/completions}, \texttt{/v1/chat/completions}) supporting \texttt{tools}/\texttt{tool\_choice}/\texttt{parallel\_tool\_calls}, multi-turn \texttt{role:\allowbreak"tool"}, \texttt{stop} sequences, \texttt{response\_format} (\texttt{json\_schema}/\texttt{json\_object}), \texttt{crane}, \texttt{--draft-model}, and opt-in zero-VRAM \texttt{--prefix-cache} with bit-exact per-request KV isolation when disabled.
 \end{itemize}
 
-\section{SphereLUT v2.0.0 (\texttt{SpecGrammarLUT}): Speculative Pairing, Canonical-BPE Byte-DFA \& CRANE}
+\section{SphereLUT v2.0--v2.1 (\texttt{SpecGrammarLUT}): Speculative Pairing, Agentic Tool-Calling \& Prefix-Cache}
 
 \subsection{Honest KG0 Self-Speculation Falsification and Branch~1C Pivot}
 
@@ -155,19 +157,31 @@ Executing the pre-committed \textbf{Branch~1C} pivot, we distilled \texttt{Qwen/
 
 \subsection{Zero-Dep Canonical-BPE Byte-DFA, Jump-Forward Fused \texorpdfstring{$F+D$}{F+D}, CRANE \& \texttt{MicroOre v2}}
 
-\texttt{runtime/grammar\_engine.hpp} and \texttt{runtime/spec\_decoder.hpp} compile JSON-Schema/regex subsets directly in C++20 into deterministic Byte-DFAs (fail-closed HTTP \texttt{400} on unsupported \texttt{\$ref} or $>4{,}096$ DFA states) paired with exact cross-boundary \texttt{is\_canonical\_extension} BPE merge-rank validation:
+\texttt{runtime/\allowbreak grammar\_\allowbreak engine.hpp} and \texttt{runtime/\allowbreak spec\_\allowbreak decoder.hpp} compile JSON-Schema/regex subsets directly in C++20 into deterministic Byte-DFAs (fail-closed HTTP \texttt{400} on unsupported \texttt{\$ref} or $>4{,}096$ DFA states) paired with exact cross-boundary \texttt{is\_\allowbreak canonical\_\allowbreak extension} BPE merge-rank validation:
 \begin{itemize}
   \item \textbf{Canonical BPE \& \texttt{wide\_greedy\_hint}:} Evaluating state $s = (\mathrm{dfa\_state}, \mathrm{active\_tok\_window})$ eliminates non-canonical BPE splits (0/50 schemas), while an instant \texttt{wide\_greedy\_hint} fast path for high-fanout string states ($\mathrm{out\_degree} \ge 65$) cuts \texttt{maxLength} mask evaluation from \texttt{14.2~ms} to \texttt{0.8~ms}.
   \item \textbf{Jump-Forward Fused $F+D$ \& Sparse BF16 \texttt{lm\_head}:} Deterministic structural runs ($|M(s)|=1$, e.g.\ JSON keys and punctuation) inject without invoking the model and fuse directly into the next speculative verification batch $F+D$, while sparse active-row BF16 \texttt{lm\_head} evaluates only the legal token mask $M(s)$.
-  \item \textbf{CRANE Phased Reasoning \& Live GPU \texttt{MicroOre v2} Z3 Verification:} Unconstrained \texttt{<think>...</think>} reasoning executes speculatively up to \texttt{max\_think\_tokens} (default 256) with deterministic \texttt{</think>} cutoff into the JSON-Schema DFA. Over live HTTP \texttt{/v1/chat/completions}, our Z3 \texttt{MicroOre v2} harness achieves \textbf{4/4 live \texttt{TRUSTED}} verdicts, \textbf{2/2 HTTP \texttt{400}} fail-closed schema rejections (\texttt{\$ref} + DFA explosion), \textbf{4/4 Z3 anti-vacuity controls} (\texttt{TRUSTED}, \texttt{VACUOUS\_CONTRADICTION}, \texttt{FALSE\_CLAIM} with countermodel, \texttt{PREMISE\_MISGROUNDED}), and bit-exact KV isolation.
+  \item \textbf{Exact $O(\log_{10})$ Integer Bounds \& RFC~8259 Width Cap (v2.1.0):} \texttt{compile\_json\_integer\_nfa} compiles arbitrary JSON-Schema \texttt{minimum}/\texttt{maximum} bounds into exact decimal digit-range DFAs (replacing small-range enumeration) and caps unbounded integer fields at 16 digits (RFC~8259 / IEEE-754 safe-integer width) to prevent greedy digit-loop truncation (\texttt{50/50} valid live schemas, \texttt{0} non-canonical BPE).
+  \item \textbf{CRANE Natural-EOS Cutoff, 7-Phase OpenAI Tool-Calling \& Zero-VRAM \texttt{--prefix-cache} (v2.1.0):} Unconstrained \texttt{<think>...</think>} reasoning executes speculatively up to \texttt{max\_think\_tokens} (default 256); if EOS is selected inside \texttt{Thinking}, Natural-EOS CRANE cutoff rolls back KV cleanly without feeding EOS and jump-forwards \texttt{</think>\textbackslash n} straight into the constrained JSON/tool phase with bit-exact \texttt{draft\_k=0} vs.\ \texttt{draft\_k=K} parity. OpenAI \texttt{tools}/\texttt{tool\_choice} (\texttt{auto}/\texttt{required}/\texttt{named}/\texttt{none}) + \texttt{parallel\_tool\_calls} + multi-turn \texttt{role:"tool"} compile into a 7-phase automaton (Lean~T5b), while opt-in \texttt{--prefix-cache} synchronizes single-slot LCP KV reuse across target and draft engines with zero extra VRAM (Lean~T5a). Over live HTTP \texttt{/v1/chat/completions}, our Z3 \texttt{MicroOre v2} + v2.1 agentic harness passes \textbf{4/4 live \texttt{TRUSTED}}, \textbf{2/2 HTTP \texttt{400}} schema rejections, \textbf{4/4 Z3 anti-vacuity controls}, and \textbf{9/9 v2.1 agentic gates} (including partial-LCP stale-tail isolation across 190 reused tokens).
 \end{itemize}
+
+\subsection{v2.1.0 \texttt{Qwen2.5-7B-Instruct} QAT, Distilled Draft \& Agentic Suite}
+
+Extending Stage~5.2 from base checkpoints to instruction-following agents, we quantize \texttt{Qwen/Qwen2.5-7B-Instruct} into a zero-multiply \texttt{5x~K(4)} (\texttt{2.5625~bpd}, \texttt{4.05~GiB}) \texttt{.slm} checkpoint (\texttt{WT2 Half = 7.6748}, \texttt{ZS Avg = 70.93\%} vs.\ BF16 \texttt{73.14\%}, \texttt{0} 32-token holdout overlaps, \texttt{0.0} codebook drift and Layer-0 parity) and distill \texttt{Qwen/Qwen2.5-0.5B-Instruct} into a \texttt{0.6977~GiB} \texttt{8x~K(4)} draft (\texttt{WT2 Half = 15.1581}, \texttt{69.33\%} top-1 teacher agreement, \texttt{0.0} parity). Both checkpoints are published under Apache-2.0 at \texttt{jdendres93/SphereLUT-Qwen2.5-Instruct}. Across the canonical 5-engine suite (Tables~\ref{tab:v210_acc}--\ref{tab:v210_speed}), SphereLUT v2.1 passes all 5 accuracy gates: \textbf{83.93\%} GSM8K ($+7.36$~pp over \texttt{IQ2\_XS}), \textbf{65.06\%} IFEval prompt-strict (\textbf{73.26\%} instruction-strict), \textbf{100.0\%} tool schema validity and \textbf{93.75\%} exact tool/abstention accuracy (beating exact BF16 92.19\% and all \texttt{llama.cpp} quants via zero-leak \texttt{ToolForbidFree} abstention, 16/16 vs.\ BF16 14/16), \textbf{+96.88~pp} CRANE recovery ($0.0\%\to 96.9\%$), and \textbf{50/50} valid JSON schemas (vs.\ unconstrained BF16 39/50).
 
 \section{Experimental Evaluation}
 
 \paragraph{Protocol and Hardware.}
-All measurements were collected quiescently on an NVIDIA GeForce RTX~4070~Ti~SUPER (\texttt{sm\_89}, 16~GiB GDDR6X, 504~GB/s) and AMD Ryzen~7~9800X3D (8C/16T Zen~5 AVX-512, 96~MiB 3D V-Cache, 64~GiB DDR5). Every \texttt{llama.cpp} baseline (build \texttt{12987}, \texttt{ef708d40d}) evaluates the exact same base checkpoints (\texttt{Qwen/Qwen2.5-7B} and \texttt{3B}). v2.0.0 Triple-Gate measurements use 5 quiescent repeats ($\mathrm{SM}_{\mathrm{eff}}=0.13\%$, free VRAM 15,034~MiB, Ollama \texttt{size\_vram=0}) with $n_{\mathrm{boot}}=5{,}000$ paired cluster bootstrap CIs; the v1.1 reference uses \texttt{--no-sparse-lm-head} with identical exact \texttt{fp16} target \texttt{lm\_head} so sparse BF16 head savings attribute cleanly to v2.
+All measurements were collected quiescently on an NVIDIA GeForce RTX~4070~Ti~SUPER (\texttt{sm\_89}, 16~GiB GDDR6X, 504~GB/s) and AMD Ryzen~7~9800X3D (8C/16T Zen~5 AVX-512, 96~MiB 3D V-Cache, 64~GiB DDR5). Every \texttt{llama.cpp} baseline (build \texttt{12987}, \texttt{ef708d40d}) evaluates the exact same upstream checkpoints (\texttt{Qwen/Qwen2.5-7B}, \texttt{3B}, and \texttt{7B-Instruct}). Quiescent speedups use 5 repeats ($\mathrm{SM}_{\mathrm{eff}}=0.13\%$, free VRAM $>15{,}000$~MiB, Ollama \texttt{size\_vram=0}) with $n_{\mathrm{boot}}=5{,}000$ paired cluster bootstrap CIs; in v2.1.0 we record \emph{both} plain unspeculated 7B-Instruct (\texttt{--draft-k 0 --no-jump-forward --no-sparse-lm-head}) and Jump-Forward-only (\texttt{--draft-k 0}) baselines alongside the \texttt{draft\_k=2} speculative pair.
 
-\begin{table}[t]
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\naturecolwidth]{assets/fig2_spherelut_pareto.pdf}
+  \jdsinglecaption{Single-model 7B Pareto frontier on RTX~4070~Ti~SUPER (\texttt{sm\_89}, \texttt{tg128}).}{\textbf{a}, Quiescent decode throughput versus WikiText-2 Half perplexity comparing zero-multiply SphereLUT (\texttt{fp16+mips10}) against \texttt{llama.cpp} GGUF baselines across 1.56--4.92~bpd.}
+  \label{fig:spherelut_pareto}
+\end{figure}
+
+\begin{table*}[t]
 \centering
 \caption{Quality progression on \texttt{Qwen/Qwen2.5-7B}, \texttt{3B}, and \texttt{0.5B} draft (Stage~5.1 PTQ $\to$ Stage~5.2 QAT / Branch~1C distillation) versus BF16 reference and apples-to-apples \texttt{llama.cpp} base GGUFs.}
 \label{tab:quality}
@@ -193,15 +207,18 @@ All measurements were collected quiescently on an NVIDIA GeForce RTX~4070~Ti~SUP
 3B & 5x $K(4)$ / 8D-MS-2.75b (PTQ) & 2.56/2.81 & 10.3/9.68 & 9.17/8.63 & 15.2/14.6 & 9.20/8.64 & 67.3/68.9\% \\
 3B & \texttt{llama.cpp} \texttt{IQ2\_XXS} / \texttt{IQ2\_XS} / \texttt{Q2\_K} & 2.46--3.30 & --- & 15.8/11.7/9.10 & --- & --- & --- \\
 \midrule
-0.5B & \textbf{8x $K(4)$ Distilled Draft} (v2.0.0) & \textbf{4.06} & 14.55 & \textbf{13.02} & --- & --- & --- \\
+0.5B & \textbf{8x $K(4)$ Distilled Draft} (v2.0.0 base) & \textbf{4.06} & 14.55 & \textbf{13.02} & --- & --- & --- \\
+\midrule
+7B-Inst & BF16 Ref.\ / \textbf{5x $K(4)$ QAT} (v2.1.0) & 16 / \textbf{2.56} & 7.46 / \textbf{8.65} & 6.58 / \textbf{7.67} & 12.23 / \textbf{13.50} & 6.64 / \textbf{7.70} & 73.1 / \textbf{70.9\%} \\
+0.5B-Inst & \textbf{8x $K(4)$ Distilled Draft} (v2.1.0) & \textbf{4.06} & 17.03 & \textbf{15.16} & --- & --- & --- \\
 \bottomrule
 \end{tabular}
 }
-\end{table}
+\end{table*}
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\caption{SphereLUT v2.0.0 quiescent 5-repeat Triple-Gate scorecard on RTX~4070~Ti~SUPER (\texttt{Qwen2.5-7B 5x~K(4)} exact \texttt{fp16} \texttt{lm\_head} + \texttt{0.5B 8x~K(4)} draft, $K=2$, $3.85$~GiB combined VRAM, $n_{\mathrm{boot}}=5{,}000$).}
+\caption{SphereLUT v2.0.0 base quiescent 5-repeat Triple-Gate scorecard on RTX~4070~Ti~SUPER (\texttt{Qwen2.5-7B 5x~K(4)} exact \texttt{fp16} \texttt{lm\_head} + \texttt{0.5B 8x~K(4)} draft, $K=2$, $3.85$~GiB combined VRAM, $n_{\mathrm{boot}}=5{,}000$).}
 \label{tab:v200}
 \footnotesize
 \setlength{\tabcolsep}{3.8pt}
@@ -225,12 +242,12 @@ All measurements were collected quiescently on an NVIDIA GeForce RTX~4070~Ti~SUP
 \bottomrule
 \end{tabular}
 }
-\end{table}
+\end{table*}
 
-\paragraph{Standalone Parity (16/16 Runs) \& Single-Model Throughput (Tables~\ref{tab:perf}--\ref{tab:v110}).}
+\paragraph{Standalone Parity (16/16 Runs) \& Single-Model Throughput (Fig.~\ref{fig:spherelut_hero}b--c, Fig.~\ref{fig:spherelut_pareto}, Tables~\ref{tab:perf}--\ref{tab:v110}).}
 Under a bare Windows environment (zero Python DLLs), all 16 real-checkpoint runs (7 CUDA + 9 CPU AVX-512 across 3B/7B) achieve \textbf{128/128 (100.0\%)} exact greedy token identity vs.\ live FP32 PyTorch ($\cos = 1.00000000$ on all 7 CUDA runs; $\ge 0.99999998$ on CPU), 16/16 exact \texttt{mips10} match, and 100\% 1-byte SHA-256 tamper rejection. Single-model decode reaches \textbf{304.9~tok/s} (7B \texttt{3x~K(4)}), \textbf{249.2~tok/s} (7B \texttt{4x~K(4)}, +45.5\% faster and lower PPL than \texttt{IQ2\_XS}), \textbf{374.5~tok/s} (3B), and \textbf{25.9--72.6~tok/s} on 8T Zen~5 AVX-512 ($1.57\times$--$2.94\times$ \texttt{llama.cpp}). Fused WMMA prefill accelerates \texttt{pp512} $4.09\times$--$5.74\times$ (2,127--3,259~tok/s, zero cuBLAS), 16-split \texttt{kvhist20} lifts 16K decode $4.40\times$--$8.36\times$ (45.2--58.5~tok/s in 1.53--3.38~GiB VRAM), and x86 SHA-NI cuts warm verified startup $3.86\times$--$4.10\times$ (2.10--2.46~s). Cold-L2 Stage~4 silicon benchmarks confirm 566.6~GB/s effective bandwidth on 4-stage $K(4)$ GEMV and 557.2~GB/s L3-resident 9800X3D scan.
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
 \caption{Quiescent single-model decode throughput (median tok/s, \texttt{tg128}) on RTX~4070~Ti~SUPER (\texttt{sm\_89}) and Ryzen~7~9800X3D (AVX-512, 8T) vs.\ \texttt{llama.cpp} b12987 (\texttt{ef708d40d}). All SphereLUT rows use \texttt{fp16+mips10} unless noted (\texttt{+fp16} = full BF16 head).}
 \label{tab:perf}
@@ -261,9 +278,9 @@ Under a bare Windows environment (zero Python DLLs), all 16 real-checkpoint runs
 \bottomrule
 \end{tabular}
 }
-\end{table}
+\end{table*}
 
-\begin{table}[tb]
+\begin{table*}[tb]
 \centering
 \caption{RTX~4070~Ti~SUPER prefill (\texttt{pp512}), 16-split \texttt{kvhist20} FlashDecoding, and x86 SHA-NI startup across the five Stage~5.2 \texttt{.slm} checkpoints (median of 5 repeats, \texttt{--head-mode mips10}).}
 \label{tab:v110}
@@ -283,27 +300,78 @@ Under a bare Windows environment (zero Python DLLs), all 16 real-checkpoint runs
 \bottomrule
 \end{tabular}
 }
-\end{table}
+\end{table*}
 
-\section{Honest Architectural Trade-Offs and Limitations (v2.0.0)}
+\begin{table*}[t]
+\centering
+\caption{Canonical 5-engine \texttt{Qwen2.5-7B-Instruct} \& Agentic accuracy scorecard across identical ChatML prompts ($T{=}0$, $N{=}1{,}319$ GSM8K, $N{=}541$ IFEval prompt-strict, $N{=}64$ Tool-Calling, $N{=}64$ CRANE, $N{=}50$ JSON schemas).}
+\label{tab:v210_acc}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\jdheadrow \textsf{\textbf{Engine}} & \textsf{\textbf{GSM8K (1,319)}} & \textsf{\textbf{IFEval (541)}} & \textsf{\textbf{Tools Sch.\ (64)}} & \textsf{\textbf{Tools Exact (64)}} & \textsf{\textbf{CRANE (64)}} & \textsf{\textbf{JSON (50)}} \\
+\midrule
+\textbf{BF16 \texttt{Qwen2.5-7B-Instruct} (Ref)} & 1202 (91.13\%) & 393 (72.64\%) & 62 (96.88\%) & 59 (92.19\%) & 6.2$\to$100.0\% (+93.8) & 39 (78.0\%) \\
+\textbf{SphereLUT v2.1 (\texttt{5x K(4)}, 2.56b, 0-mul)} & \textbf{1107 (83.93\%)} & \textbf{352 (65.06\%)} & \textbf{64 (100.0\%)} & \textbf{60 (93.75\%)} & \textbf{0.0$\to$96.9\% (+96.9)} & \textbf{50 (100.0\%)} \\
+\texttt{llama.cpp i1-IQ2\_XS} (2.30~GiB) & 1010 (76.57\%) & 346 (63.96\%) & 59 (92.19\%) & 52 (81.25\%) & 3.1$\to$71.9\% (+68.8) & 50 (100.0\%) \\
+\texttt{llama.cpp i1-Q2\_K} (2.81~GiB) & 1141 (86.50\%) & 380 (70.24\%) & 59 (92.19\%) & 58 (90.62\%) & 1.6$\to$100.0\% (+98.4) & 50 (100.0\%) \\
+\texttt{llama.cpp i1-Q4\_K\_M} (4.36~GiB) & 1197 (90.75\%) & 396 (73.20\%) & 58 (90.62\%) & 54 (84.38\%) & 14.1$\to$100.0\% (+85.9) & 50 (100.0\%) \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
 
-\begin{jdcallout}{Explicit v2.0.0 Architectural Boundaries \& Roadmap Trade-Offs}
-We document four remaining v2.0.0 boundaries transparently:
+\begin{table*}[t]
+\centering
+\caption{SphereLUT v2.1.0 quiescent 5-repeat $B{=}1$ Instruct \& Agentic speedups on RTX~4070~Ti~SUPER (\texttt{Qwen2.5-7B-Instruct 5x~K(4)} + \texttt{0.5B-Instruct 8x~K(4)} draft, $K{=}2$, $n_{\mathrm{boot}}{=}5{,}000$; \texttt{llama.cpp} b12987 rows report standalone single-model GGUFs without \texttt{--model-draft}).}
+\label{tab:v210_speed}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrl@{}}
+\toprule
+\jdheadrow \textsf{\textbf{Workload}} & \textsf{\textbf{Plain 7B}} & \textsf{\textbf{JF-Only}} & \textsf{\textbf{Spec v2.1}} & \textsf{\textbf{Full Gain}} & \textsf{\textbf{Spec/JF}} & \textsf{\textbf{\texttt{llama.cpp} (IQ2\_XS / Q2\_K / Q4\_K\_M)}} & \textsf{\textbf{95\% CI / Parity}} \\
+\midrule
+Free ChatML (32p) & 143.65 & 143.39 & \textbf{213.22} & \textbf{1.484$\times$} & 1.487$\times$ & 192.90 / 176.60 / 126.05 & $[1.437, 1.534]$, \textbf{0} mm \\
+JSON + CRANE (32p) & 155.15 & 161.49 & \textbf{248.98} & \textbf{1.605$\times$} & 1.542$\times$ & 163.51 / 134.51 / 116.04 & $[1.581, 1.631]$, \textbf{0} mm \\
+Tool-Calling (32p) & 150.12 & 326.90 & \textbf{384.71} & \textbf{2.562$\times$} & 1.177$\times$ & 187.51 / 176.24 / 123.00 & $[2.471, 2.695]$, \textbf{0} mm \\
+\midrule
+\textbf{4-Turn \texttt{--prefix-cache}} & 1,907.8~ms & --- & \textbf{66.3~ms} & \textbf{28.78$\times$} & --- & 2,771 reused tok (0~B extra VRAM) & $[28.63, 28.93]$, $p{=}0.0002$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+\section{Honest Architectural Trade-Offs and Limitations (v2.1.0)}
+
+\begin{jdcallout}{Explicit v2.1.0 Architectural Boundaries \& Roadmap Trade-Offs}
+We document four remaining v2.1.0 boundaries transparently:
 \begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
-  \item \textbf{Draft VRAM Footprint vs.\ Self-Speculation:} Because truncated-stage self-speculation failed KG0 ($0.720\times$), \texttt{SpeculativePairEngine} loads an external \texttt{0.6977~GiB} 0.5B \texttt{8x~K(4)} draft alongside the 7B target (3.85~GiB combined VRAM, still well under 6.5~GiB).
-  \item \textbf{Multi-Thousand-Token Prompt Prefill vs.\ cuBLAS:} Zero-SDK NVRTC WMMA prefill delivers 2,127--2,315~tok/s on 7B (3,259~tok/s on 3B), eliminating interactive lag (157--241~ms at \texttt{pp512}), while \texttt{llama.cpp}'s double-buffered cuBLAS FP16 GEMM (5,359--7,304~tok/s) still leads on very long prompts.
-  \item \textbf{\texttt{kvhist20} vs.\ FP16 Long-Context Decode:} 16-split FlashDecoding lifts 16K \texttt{kvhist20} decode to 45.2--58.5~tok/s in 1.53--3.38~GiB VRAM, while uncompressed FP16 stays $\sim 2.1\times$--$2.4\times$ faster when an extra 786~MiB VRAM is available.
-  \item \textbf{\texttt{.slm} v1 On-Disk Footprint \& Base Checkpoints:} Retaining BF16 \texttt{embed\_tokens} and \texttt{lm\_head} (2.04~GiB on 7B) gives 3.29--4.05~GiB disk files (CPU active RAM stays 2.14--2.90~GiB with \texttt{mips10}). All six HuggingFace \texttt{.slm} checkpoints (five 7B/3B QAT + 0.5B distilled draft) target base Qwen2.5 models for clean WT2 parity; \texttt{-Instruct} QAT checkpoints remain queued for a future wave.
+  \item \textbf{Draft VRAM Footprint vs.\ Self-Speculation:} Because truncated-stage self-speculation failed KG0 ($0.720\times$), \texttt{SpeculativePairEngine} loads an external \texttt{0.6977~GiB} 0.5B \texttt{8x~K(4)} draft alongside the 7B target ($\le 4.50$~GiB combined VRAM, well under 6.5~GiB).
+  \item \textbf{JSON+CRANE vs.\ Tool-Calling Lift:} On dense tool-calling schemas, Jump-Forward + speculation hits $2.562\times$ ($384.71$~tok/s), whereas on mixed JSON+CRANE workloads, the 16 strict JSON prompts hit $1.726\times$ while long unconstrained \texttt{<think>} chains ($1.592\times$) dominate 89.5\% of wall time, bringing combined lift to $1.605\times$ ($248.98$~tok/s, below our pre-committed $1.75\times$ stretch floor, though still $1.52\times$--$2.15\times$ faster than standalone \texttt{llama.cpp}).
+  \item \textbf{Multi-Thousand-Token Prompt Prefill vs.\ cuBLAS:} Zero-SDK NVRTC WMMA prefill delivers 2,127--2,315~tok/s on 7B (3,259~tok/s on 3B) and opt-in \texttt{--prefix-cache} cuts multi-turn TTFT $28.78\times$ ($1{,}907.8\to 66.3$~ms), while \texttt{llama.cpp}'s double-buffered cuBLAS FP16 GEMM (5,359--7,304~tok/s) still leads on cold single-turn multi-thousand-token prompts.
+  \item \textbf{\texttt{kvhist20} \& \texttt{.slm} v1 Footprint:} 16-split FlashDecoding lifts 16K \texttt{kvhist20} decode to 45.2--58.5~tok/s in 1.53--3.38~GiB VRAM (FP16 stays $\sim 2.1\times$--$2.4\times$ faster when 786~MiB headroom exists), and retaining BF16 \texttt{embed\_tokens}/\texttt{lm\_head} (2.04~GiB on 7B) gives 3.29--4.05~GiB on-disk \texttt{.slm} files (CPU active RAM stays 2.14--2.90~GiB with \texttt{mips10}).
 \end{enumerate}
 \end{jdcallout}
 
-\section{Reproducibility, Licensing, and AI Disclosure}
+\begin{naturemethods}
+\begin{jdreportingcard}
+  \jdreportrow{Hardware}{RTX~4070~Ti~SUPER (\texttt{sm\_89}, 16~GiB) \& Ryzen~7~9800X3D (AVX-512, 8T).}
+  \jdreportrow{Protocol}{Quiescent 5-repeat runs ($\mathrm{SM}_{\mathrm{eff}}{=}0.13\%$, $n_{\mathrm{boot}}{=}5{,}000$ cluster CIs).}
+  \jdreportrow{Formal Proofs}{26 pure \texttt{Init/Std} Lean~4.36.0 theorems + 5 failing negative controls.}
+  \jdreportrow{Parity Gates}{0 greedy mismatches across all 96 Instruct + 64 base prompts, 50/50 valid JSON, 100\% SHA-NI \texttt{.slm}.}
+\end{jdreportingcard}
 
-All source code, C++20/CUDA/AVX-512 runtime kernels, 20 Lean~4.36.0 proofs + 4 negative controls, trained codebooks, and raw Stage~0--6 + v2.0.0 JSON scorecards are archived at \url{https://github.com/inSeas0n/SphereLUT} (Zenodo `v2.0.0` DOI \href{https://doi.org/10.5281/zenodo.25228920}{10.5281/zenodo.25228920}; Concept DOI \href{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}). Six verified \texttt{.slm} checkpoints (five Stage~5.2 QAT 7B/3B + the \texttt{0.6977~GiB} distilled \texttt{Qwen2.5-0.5B 8x~K(4)} draft) plus \texttt{tokenizer.json} derived from Apache-2.0 Qwen2.5 models are published on HuggingFace Hub (\url{https://huggingface.co/jdendres93/SphereLUT-Qwen2.5}). Code, runtime, and Lean~4 proofs are dual-licensed MIT or Apache-2.0; trained codebooks and benchmark tables are CC0-1.0; this manuscript is CC-BY-4.0; derived Qwen2.5 \texttt{.slm} checkpoints carry Apache-2.0.
+\natavail{Code and formal artifact availability}{All source code, C++20/CUDA/AVX-512 runtime kernels, 26 Lean~4.36.0 proofs + 5 negative controls, trained codebooks, and raw Stage~0--6 + v2.0/v2.1 JSON scorecards are archived at \url{https://github.com/inSeas0n/SphereLUT} (Concept DOI \href{https://doi.org/10.5281/zenodo.25168960}{10.5281/zenodo.25168960}; v2.0.0 archival DOI \href{https://doi.org/10.5281/zenodo.25228920}{10.5281/zenodo.25228920}).}
 
-\paragraph{AI Assistance \& Affiliation Disclaimer.}
-Gemini~4 Neon~xHigh assisted with implementation scaffolding, kernel engineering, Lean~4 proof structuring, and manuscript drafting. All mathematical derivations, Lean~4.36.0 kernel proofs, parity gates, and empirical benchmarks were independently executed and verified by the author. This work is independent research by Jordan~D.\ Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, or Alphabet Inc.; any references to Gemini or Google products denote third-party tools used or evaluated, and all trademarks belong to their respective owners.
+\natavail{Data and checkpoint availability}{Six verified base \texttt{.slm} checkpoints (five Stage~5.2 QAT 7B/3B + the \texttt{0.6977~GiB} distilled \texttt{Qwen2.5-0.5B 8x~K(4)} draft) are published at \url{https://huggingface.co/jdendres93/SphereLUT-Qwen2.5}, and the two v2.1.0 Instruct checkpoints (\texttt{Qwen2.5-7B-Instruct 5x~K(4)} + distilled \texttt{0.5B-Instruct 8x~K(4)} draft) are published at \url{https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct}. Code, runtime, and Lean~4 proofs are dual-licensed MIT or Apache-2.0; trained codebooks and benchmark tables are CC0-1.0; this manuscript is CC-BY-4.0; derived Qwen2.5 \texttt{.slm} checkpoints carry Apache-2.0.}
 
+\natavail{AI assistance and affiliation disclaimer}{Gemini~4 Neon~xHigh assisted with implementation scaffolding, kernel engineering, Lean~4 proof structuring, and manuscript drafting. All mathematical derivations, Lean~4.36.0 kernel proofs, parity gates, and empirical benchmarks were independently executed and verified by the author. This work is independent research by Jordan~D.\ Endres and is not affiliated with, endorsed by, sponsored by, or officially connected to Google LLC, Google DeepMind, Alphabet Inc., or Springer Nature / Nature Portfolio. This manuscript is a self-published independent preprint; any references to Gemini or Google products denote third-party tools used or evaluated, and all trademarks belong to their respective owners.}
+\end{naturemethods}
+
+{\footnotesize
 \begin{thebibliography}{10}
 \bibitem{ashkboos2024quarot}
 S.~Ashkboos, A.~Mohtashami, M.~L.~Croci, B.~Li, P.~Cameron, M.~Jaggi, D.~Alistarh, T.~Hoefler, and J.~Hensman.
@@ -350,5 +418,7 @@ J.~D.~Endres.
 \newblock Cone-RaBitQ \& SphereScan: Optimal spherical quantization for vector search.
 \newblock Zenodo DOI \href{https://doi.org/10.5281/zenodo.25184750}{10.5281/zenodo.25184750}, 2026.
 \end{thebibliography}
+}
 
+\balance
 \end{document}

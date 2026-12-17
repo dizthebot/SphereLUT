@@ -1,0 +1,44 @@
+{
+  "generated_utc": "2026-12-15T17:20:55Z",
+  "hf_models": {
+    "Qwen/Qwen2.5-0.5B-Instruct": {
+      "revision_sha": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "snapshot_path": "~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+      "safetensors_count": 1,
+      "total_bytes": 999604126
+    },
+    "Qwen/Qwen2.5-7B-Instruct": {
+      "revision_sha": "a09a35458c702b33eeacc393d103063234e8bc28",
+      "snapshot_path": "~/.cache/huggingface/hub/models--Qwen--Qwen2.5-7B-Instruct/snapshots/a09a35458c702b33eeacc393d103063234e8bc28",
+      "safetensors_count": 4,
+      "total_bytes": 15242807270
+    }
+  },
+  "ggufs": {
+    "Qwen2.5-7B-Instruct.i1-IQ2_XS.gguf": {
+      "repo_id": "mradermacher/Qwen2.5-7B-Instruct-i1-GGUF",
+      "revision_sha": "a4ee04124ea19c991e3fed7e8830c1d3141752ad",
+      "path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen2.5-7B-Instruct.i1-IQ2_XS.gguf",
+      "size_bytes": 2469022816,
+      "size_gib": 2.2995,
+      "sha256": "fb6c43b5d5d06fcea577f19c0efd4d90f7a97c6d37cd6c04b0b2bb7d93df677b"
+    },
+    "Qwen2.5-7B-Instruct.i1-Q2_K.gguf": {
+      "repo_id": "mradermacher/Qwen2.5-7B-Instruct-i1-GGUF",
+      "revision_sha": "a4ee04124ea19c991e3fed7e8830c1d3141752ad",
+      "path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen2.5-7B-Instruct.i1-Q2_K.gguf",
+      "size_bytes": 3015941216,
+      "size_gib": 2.8088,
+      "sha256": "b7000e3c6ab40025f1e6d352c4a2e088241b23ab7ed38812e89a9f2c90ec4745"
+    },
+    "Qwen2.5-7B-Instruct.i1-Q4_K_M.gguf": {
+      "repo_id": "mradermacher/Qwen2.5-7B-Instruct-i1-GGUF",
+      "revision_sha": "a4ee04124ea19c991e3fed7e8830c1d3141752ad",
+      "path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen2.5-7B-Instruct.i1-Q4_K_M.gguf",
+      "size_bytes": 4683074656,
+      "size_gib": 4.3615,
+      "sha256": "cce6349585a53ac553982416d2fc550f89c3d84ce16b8d2f4b00c41ea8cc1a97"
+    }
+  },
+  "wall_s": 476.76
+}

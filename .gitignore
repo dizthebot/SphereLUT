@@ -34,5 +34,8 @@ paper/*.pdf
 results/stage5/checkpoints/
 results/v2/ckpt_*/
 results/v2/*.state.json
+results/v2_1/ckpt_*/
+results/v2_1/*.state.json
 hf_release/
 .agents/
+uv.lock

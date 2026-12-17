@@ -30,12 +30,21 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("PYTHONUTF8", "1")
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+_SRC_DIR = _REPO_ROOT / "src"
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
 
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 
+from lattice_llm.anytime_guard import (  # noqa: E402
+    AnytimeBudgetGuard,
+    add_anytime_args,
+    check_gpu_quiescent,
+    sha256_file,
+)
 from lattice_llm.eval_harness import (  # noqa: E402
     SEED,
     load_zero_shot_items,
@@ -67,6 +76,33 @@ from scripts.stage1_scout import (  # noqa: E402
 STAGE5_ROOT = RESULTS_ROOT / "stage5"
 CKPT_ROOT = STAGE5_ROOT / "checkpoints"
 TRAINED_CB_DIR = RESULTS_ROOT / "codebooks_trained"
+RESEARCH_CACHE_DEFAULT = Path(r"C:\Antigravity\Research\lattice_llm_frontier\cache")
+
+
+def _resolve_cache_root(override: Path | None = None) -> Path:
+    if override is not None:
+        return Path(override)
+    if (CACHE_ROOT / "splits").exists():
+        return CACHE_ROOT
+    if (RESEARCH_CACHE_DEFAULT / "splits").exists():
+        return RESEARCH_CACHE_DEFAULT
+    return CACHE_ROOT
+
+
+def _load_hybrid_corpus_tokens(corpus_dir: Path) -> tuple[torch.Tensor, dict[str, Any], str]:
+    manifest_p = corpus_dir / "corpus_manifest.json"
+    if not manifest_p.exists():
+        raise FileNotFoundError(f"Missing corpus_manifest.json in {corpus_dir}")
+    manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+    manifest_sha = sha256_file(manifest_p)
+    pt_p = Path(manifest["corpus_pt_path"])
+    if not pt_p.exists():
+        cands = sorted(corpus_dir.glob("hybrid_corpus_*.pt"))
+        if not cands:
+            raise FileNotFoundError(f"Hybrid corpus tensor missing under {corpus_dir}")
+        pt_p = cands[0]
+    blob = torch.load(pt_p, map_location="cpu", weights_only=False)
+    return blob["train_tokens"], manifest, manifest_sha
 
 STAGE3_3B_ANCHOR = {
     "wt2_ppl": 13.4724,
@@ -210,8 +246,9 @@ def _collect_post_norm_hidden_states(
 def _get_or_build_quarot_folded(
     ref_cpu_model: nn.Module,
     model_slug: str,
+    cache_root: Path = CACHE_ROOT,
 ) -> tuple[nn.Module, dict[str, Any]]:
-    folded_cache = CACHE_ROOT / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
+    folded_cache = cache_root / "folded" / f"{model_slug}_quarot_s{SEED}.pt"
     folded_cache.parent.mkdir(parents=True, exist_ok=True)
     folded_cpu = copy.deepcopy(ref_cpu_model)
     if folded_cache.exists():
@@ -237,15 +274,38 @@ def run_stage5_model(
     fast_scout: bool = False,
     force: bool = False,
     device: str = "cuda",
+    *,
+    corpus_dir: Path | None = None,
+    out_root_override: Path | None = None,
+    cache_root_override: Path | None = None,
+    mcq_5: bool = False,
+    stop_file: Path | None = None,
+    wall_budget_sec: float = 0.0,
+    resume_state: Path | None = None,
 ) -> None:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    if device.startswith("cuda"):
+        quiesc = check_gpu_quiescent()
+        print(f"[stage5] GPU quiescent: {quiesc}", flush=True)
+
     set_deterministic_env(SEED, strict_ref=True)
     model_slug = model_id.replace("/", "__")
-    out_dir = STAGE5_ROOT / model_slug
+    cache_root = _resolve_cache_root(cache_root_override)
+    base_out_root = Path(out_root_override) if out_root_override is not None else STAGE5_ROOT
+    out_dir = base_out_root / model_slug
+    ckpt_root = (base_out_root / "checkpoints") if out_root_override is not None else CKPT_ROOT
     out_dir.mkdir(parents=True, exist_ok=True)
 
     snap_path, model_rev = _resolve_model_path(model_id)
+    if model_rev == "main" or snap_path == model_id:
+        from huggingface_hub import snapshot_download
+
+        try:
+            snap_path = str(snapshot_download(model_id, local_files_only=True))
+        except Exception:
+            snap_path = str(snapshot_download(model_id))
+        model_rev = Path(snap_path).name
     print(f"[stage5] Loading {model_id} @ {model_rev} on CPU (BF16 DDR5-resident) ...", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(snap_path, use_fast=True)
     ref_cpu = AutoModelForCausalLM.from_pretrained(snap_path, dtype=torch.bfloat16)
@@ -260,10 +320,11 @@ def run_stage5_model(
     is_7b = n_total_params > 4_000_000_000
 
     # STRICT READ-ONLY holdout manifest load + SHA-256 + 0 32-token overlap verification
+    holdout_sha_before = sha256_file(RESULTS_ROOT / ".holdout_manifest.json")
     splits, split_audit = load_splits_readonly(
         model_id=model_id,
         tokenizer=tokenizer,
-        cache_root=CACHE_ROOT,
+        cache_root=cache_root,
         manifest_path=RESULTS_ROOT / ".holdout_manifest.json",
     )
     print(
@@ -272,13 +333,38 @@ def run_stage5_model(
         flush=True,
     )
 
+    cal_tokens_for_ptq = splits.cal_tokens
+    ldlq_n_seqs = 32
+    ldlq_seq_slice = 2048
+    corpus_manifest_sha = "base_splits"
+    corpus_tag = ""
+    if corpus_dir is not None:
+        cal_tokens_for_ptq, hybrid_manifest, corpus_manifest_sha = _load_hybrid_corpus_tokens(corpus_dir)
+        ldlq_seq_slice = int(cal_tokens_for_ptq.shape[1])
+        ldlq_n_seqs = max(32, 65536 // max(ldlq_seq_slice, 1))
+        corpus_tag = f"_hybrid_{corpus_manifest_sha[:8]}"
+        print(
+            f"[stage5] Using sealed 50/50 Hybrid corpus for PTQ/E2E: shape={list(cal_tokens_for_ptq.shape)}, "
+            f"ldlq={ldlq_n_seqs}x{ldlq_seq_slice}, sha={corpus_manifest_sha[:12]}",
+            flush=True,
+        )
+
     zs_limit = 300 if fast_scout else 1000
-    task_items = {
-        "lambada": load_zero_shot_items("lambada", max_items=zs_limit, seed=SEED),
-        "piqa": load_zero_shot_items("piqa", max_items=zs_limit if fast_scout else None, seed=SEED),
-        "arc_easy": load_zero_shot_items("arc_easy", max_items=zs_limit if fast_scout else None, seed=SEED),
-        "hellaswag": load_zero_shot_items("hellaswag", max_items=zs_limit, seed=SEED),
-    }
+    if mcq_5:
+        task_items = {
+            "arc_easy": load_zero_shot_items("arc_easy", max_items=zs_limit if fast_scout else None, seed=SEED),
+            "arc_challenge": load_zero_shot_items("arc_challenge", max_items=zs_limit if fast_scout else None, seed=SEED),
+            "hellaswag": load_zero_shot_items("hellaswag", max_items=zs_limit, seed=SEED),
+            "piqa": load_zero_shot_items("piqa", max_items=zs_limit if fast_scout else None, seed=SEED),
+            "winogrande": load_zero_shot_items("winogrande", max_items=zs_limit if fast_scout else None, seed=SEED),
+        }
+    else:
+        task_items = {
+            "lambada": load_zero_shot_items("lambada", max_items=zs_limit, seed=SEED),
+            "piqa": load_zero_shot_items("piqa", max_items=zs_limit if fast_scout else None, seed=SEED),
+            "arc_easy": load_zero_shot_items("arc_easy", max_items=zs_limit if fast_scout else None, seed=SEED),
+            "hellaswag": load_zero_shot_items("hellaswag", max_items=zs_limit, seed=SEED),
+        }
 
     default_runs_3b = [
         "s5_fp16_ref",
@@ -299,6 +385,31 @@ def run_stage5_model(
         "s5_unified_ms8d_2.81b_kv20_mips",
     ]
     run_list = runs if runs else (default_runs_7b if is_7b else default_runs_3b)
+
+    guard = AnytimeBudgetGuard(
+        stop_file=stop_file,
+        wall_budget_sec=wall_budget_sec,
+        resume_state_path=resume_state,
+        lineage_payload={
+            "script": "stage5_ptq_7b.py",
+            "model_id": model_id,
+            "model_rev": model_rev,
+            "holdout_manifest_sha256": holdout_sha_before,
+            "corpus_manifest_sha256": corpus_manifest_sha,
+            "seed": SEED,
+            "runs": list(run_list),
+            "fast_scout": bool(fast_scout),
+            "mcq_5": bool(mcq_5),
+        },
+    )
+    prev_state = guard.load_resume_state()
+    completed_runs: list[str] = list((prev_state or {}).get("state", {}).get("completed_runs") or [])
+    if prev_state is not None:
+        print(
+            f"[stage5] Resumed lineage {guard.semantic_lineage_sha256[:12]} "
+            f"(completed_runs={completed_runs})",
+            flush=True,
+        )
 
     # Load or compute FP16 ref zero-shot flags for paired McNemar p-values
     ref_flags_path = out_dir / "_ref_zs_flags.json"
@@ -370,9 +481,12 @@ def run_stage5_model(
 
     # ---- Run 0: FP16 / BF16 reference ----
     if "s5_fp16_ref" in run_list:
+        guard.check_and_maybe_exit({"completed_runs": completed_runs, "next_run": "s5_fp16_ref"})
         out_p = out_dir / "s5_fp16_ref.json"
         if out_p.exists() and ref_zs_flags is not None and not force:
             print(f"[skip] {model_slug}/s5_fp16_ref already completed", flush=True)
+            if "s5_fp16_ref" not in completed_runs:
+                completed_runs.append("s5_fp16_ref")
         else:
             t_s = time.perf_counter()
             print(f"[stage5] Running FP16/BF16 reference for {model_id} (layer_stream={is_7b}) ...", flush=True)
@@ -423,8 +537,15 @@ def run_stage5_model(
                 bpd_code=16.0,
                 scale_gran="row",
                 t_start=t_s,
-                extra={"peak_vram_gib": round(pk_gb, 3), "layer_stream": is_7b},
+                extra={
+                    "peak_vram_gib": round(pk_gb, 3),
+                    "layer_stream": is_7b,
+                    "semantic_lineage_sha256": guard.semantic_lineage_sha256,
+                },
             )
+            if "s5_fp16_ref" not in completed_runs:
+                completed_runs.append("s5_fp16_ref")
+            guard.save_resume_state({"completed_runs": completed_runs})
 
     # Check if any quantized runs are needed
     spec_catalog = _build_spec_catalog()
@@ -439,18 +560,18 @@ def run_stage5_model(
     def _ensure_folded_and_teacher(need_teacher: bool) -> None:
         nonlocal teacher_cache, folded_cpu, signs_r1, signs_mlp
         if need_teacher and teacher_cache is None:
-            tc_path = CACHE_ROOT / "teacher_logprobs" / f"{model_slug}_topk128_264x512_s{SEED}.pt"
+            tc_path = cache_root / "teacher_logprobs" / f"{model_slug}{corpus_tag}_topk128_264x512_s{SEED}.pt"
             tc_path.parent.mkdir(parents=True, exist_ok=True)
             if tc_path.exists():
                 print(f"[stage5] Loading cached Top-128 teacher dists from {tc_path} ...", flush=True)
                 teacher_cache = torch.load(tc_path, map_location="cpu", weights_only=False)
             else:
                 teacher_cache = streamed_precompute_teacher_topk(
-                    ref_cpu, splits.cal_tokens, seq_len=512, n_chunks=264, top_k=128, device=device
+                    ref_cpu, cal_tokens_for_ptq, seq_len=512, n_chunks=264, top_k=128, device=device
                 )
                 torch.save(teacher_cache, tc_path)
         if folded_cpu is None:
-            folded_cpu, fold_info = _get_or_build_quarot_folded(ref_cpu, model_slug)
+            folded_cpu, fold_info = _get_or_build_quarot_folded(ref_cpu, model_slug, cache_root=cache_root)
             signs_r1 = fold_info.get("signs_r1")
             sm = fold_info.get("signs_mlp")
             assert isinstance(sm, torch.Tensor)
@@ -458,11 +579,14 @@ def run_stage5_model(
 
     # ---- Quantized PTQ + Hessian Cayley R2 + Packed E2E Runs ----
     for run_id in quant_runs:
+        guard.check_and_maybe_exit({"completed_runs": completed_runs, "next_run": run_id})
         out_p = out_dir / f"{run_id}.json"
         meta_cfg = spec_catalog[run_id]
-        ckpt_dir = CKPT_ROOT / model_slug / run_id
+        ckpt_dir = ckpt_root / model_slug / run_id
         if out_p.exists() and (not meta_cfg["save_ckpt"] or (ckpt_dir / "manifest.json").exists()) and not force:
             print(f"[skip] {model_slug}/{run_id} already completed", flush=True)
+            if run_id not in completed_runs:
+                completed_runs.append(run_id)
             continue
 
         t_s = time.perf_counter()
@@ -473,12 +597,12 @@ def run_stage5_model(
         is_packed = meta_cfg["spec"].get("kind", "sphere_mstage") == "sphere_mstage"
         q_model, q_meta = streamed_block_ldlq_quantize_model(
             folded_cpu_model=folded_cpu,
-            cal_tokens=splits.cal_tokens,
+            cal_tokens=cal_tokens_for_ptq,
             spec=meta_cfg["spec"],
             signs_mlp=signs_mlp,
             device=device,
-            n_seqs=32,
-            seq_slice=2048,
+            n_seqs=ldlq_n_seqs,
+            seq_slice=ldlq_seq_slice,
             fp8_ste=True,
             keep_packed_on_gpu=is_packed,
             train_codebook=bool(meta_cfg.get("train_codebook", False)),
@@ -617,8 +741,13 @@ def run_stage5_model(
                 "e2e": e2e_info,
                 "packed_dense_parity": parity_info,
                 "checkpoint_dir": str(ckpt_dir) if ckpt_manifest_info else None,
+                "semantic_lineage_sha256": guard.semantic_lineage_sha256,
+                "corpus_manifest_sha256": corpus_manifest_sha,
             },
         )
+        if run_id not in completed_runs:
+            completed_runs.append(run_id)
+        guard.save_resume_state({"completed_runs": completed_runs})
 
         # Explicit 3B verification gate printout against Stage 3 anchor
         if (not is_7b) and run_id == "s5_ms8d_2.06b_cayley_e2e":
@@ -671,7 +800,7 @@ def run_stage5_model(
             continue
 
         base_run_id, kv_preset, bpd_c, desc = unified_specs[u_run_id]
-        base_ckpt_dir = CKPT_ROOT / model_slug / base_run_id
+        base_ckpt_dir = ckpt_root / model_slug / base_run_id
         if not (base_ckpt_dir / "manifest.json").exists():
             print(f"[warn] Missing base checkpoint {base_ckpt_dir} for {u_run_id}; skipping", flush=True)
             continue
@@ -790,6 +919,10 @@ def run_stage5_model(
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+    holdout_sha_after = sha256_file(RESULTS_ROOT / ".holdout_manifest.json")
+    assert holdout_sha_after == holdout_sha_before, "Read-only results/.holdout_manifest.json mutated!"
+    guard.save_resume_state({"completed_runs": completed_runs}, status="completed")
 
 
 def build_stage5_scorecard() -> Path:
@@ -963,28 +1096,42 @@ def main() -> None:
         "--models",
         nargs="+",
         default=["Qwen/Qwen2.5-3B", "Qwen/Qwen2.5-7B"],
-        choices=["Qwen/Qwen2.5-3B", "Qwen/Qwen2.5-7B"],
     )
+    parser.add_argument("--model-id", type=str, default=None, help="Single model ID override (e.g. Qwen/Qwen2.5-7B-Instruct)")
+    parser.add_argument("--corpus-dir", type=Path, default=None, help="Optional sealed Hybrid corpus directory")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Optional output root directory (isolates from results/stage5)")
+    parser.add_argument("--cache-root", type=Path, default=None, help="Optional cache root override")
+    parser.add_argument("--mcq-5", action="store_true", help="Evaluate 5-task 0-shot MCQ (ARC-E/ARC-C/HellaSwag/PIQA/WinoGrande)")
     parser.add_argument("--runs", nargs="*", default=None, help="Optional subset of run IDs")
     parser.add_argument("--fast-scout", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--scorecard-only", action="store_true")
     parser.add_argument("--device", default="cuda")
+    add_anytime_args(parser)
     args = parser.parse_args()
 
+    model_ids = [args.model_id] if args.model_id else list(args.models)
     if not args.scorecard_only:
-        for mid in args.models:
+        for mid in model_ids:
             run_stage5_model(
                 model_id=mid,
                 runs=args.runs,
                 fast_scout=args.fast_scout,
                 force=args.force,
                 device=args.device,
+                corpus_dir=args.corpus_dir,
+                out_root_override=args.out_dir,
+                cache_root_override=args.cache_root,
+                mcq_5=bool(args.mcq_5),
+                stop_file=args.stop_file,
+                wall_budget_sec=args.wall_budget_sec,
+                resume_state=args.resume_state,
             )
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-    build_stage5_scorecard()
+    if args.out_dir is None:
+        build_stage5_scorecard()
 
 
 if __name__ == "__main__":

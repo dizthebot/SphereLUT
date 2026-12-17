@@ -1,0 +1,104 @@
+{
+  "schema_version": "spherelut_v2_branch1c_draft_0p5b_v1",
+  "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+  "model_rev": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "stages": 8,
+  "bpd_tag": "4.06b",
+  "semantic_lineage_sha256": "bd96c9976161f9a0223742e5e9fcf65154a897ceef63c18c7818095a17c5e1f1",
+  "quiescence_preflight": {
+    "eff_sm_pct": 1.675,
+    "free_mib": 15293.0,
+    "used_mib": 769.0,
+    "total_mib": 16376.0,
+    "power_w": 11.3,
+    "ollama_size_vram": 0
+  },
+  "stage1_bf16_distill": {
+    "before": {
+      "val_kl_7b": 0.68242,
+      "val_ce": 2.25436,
+      "val_top1_agree_7b": 0.68869,
+      "val_tokens": 32736.0
+    },
+    "after": {
+      "val_kl_7b": 0.5555,
+      "val_ce": 2.15732,
+      "val_top1_agree_7b": 0.70351,
+      "val_tokens": 32736.0
+    },
+    "steps": 220,
+    "wall_s": 275.42
+  },
+  "stage3_packed_ste_qat": {
+    "before": {
+      "val_kl_7b": 0.62494,
+      "val_ce": 2.22202,
+      "val_top1_agree_7b": 0.68881,
+      "val_tokens": 32736.0
+    },
+    "after": {
+      "val_kl_7b": 0.61034,
+      "val_ce": 2.2136,
+      "val_top1_agree_7b": 0.69333,
+      "val_tokens": 32736.0
+    },
+    "steps": 100,
+    "total_code_flips": 0,
+    "codebook_max_abs_drift": 0.0,
+    "wall_s": 544.75
+  },
+  "wt2": {
+    "ppl": 17.03494416318102,
+    "ppl_second_half": 15.158097861009127,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "parity": {
+    "q_proj": 0.0,
+    "k_proj": 0.0,
+    "v_proj": 0.0,
+    "o_proj": 0.0,
+    "gate_proj": 0.0,
+    "up_proj": 0.0,
+    "down_proj": 0.0,
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0
+  },
+  "peak_vram_gib": 5.473,
+  "out_ckpt": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\v2_1\\draft_0p5b_instruct\\ckpt_0p5b_instruct_k4_8st_distill7b",
+  "out_slm": "C:\\Antigravity\\SphereLUT\\results\\v2_1\\qwen25_0p5b_instruct_k4_8st_distill7b.slm",
+  "out_slm_gib": 0.6977,
+  "slm_export": {
+    "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2_1\\qwen25_0p5b_instruct_k4_8st_distill7b.slm",
+    "file_bytes": 749174272,
+    "file_gib": 0.6977,
+    "num_tensors": 470,
+    "sha256": "bad8ba708070a9865dcc5fe54ccf456d99bd7a58c87dbf3275c40c81f5ff14b8",
+    "is_exact_k4_fwht": true,
+    "with_kvhist": false,
+    "with_mips": true,
+    "mips_meta": {
+      "enabled": true,
+      "variant": "OptLR32_K4_1.0b",
+      "rank": 32,
+      "k_stages": 2,
+      "gammas": [
+        1.0,
+        0.75
+      ],
+      "top_k": 512,
+      "rot_mode": "block128_fwht",
+      "index_mib": 21.506,
+      "build_wall_s": 0.56,
+      "parity_probe_recall": {
+        "probe_tokens": 64,
+        "top_k": 512,
+        "top1_in_topk_recall": 0.984375
+      }
+    },
+    "wall_s": 1.92
+  },
+  "holdout_manifest_sha256": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "wall_s": 766.56
+}

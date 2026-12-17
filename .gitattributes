@@ -22,5 +22,6 @@ CMakeLists.txt text eol=lf
 *.svg text eol=lf
 *.bin binary
 *.npz binary
+*.pdf binary
 *.slm binary
 *.safetensors binary

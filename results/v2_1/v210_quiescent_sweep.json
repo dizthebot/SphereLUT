@@ -1,0 +1,263 @@
+{
+  "schema_version": "spherelut_v210_quiescent_sweep_v2",
+  "generated_utc": "2026-12-17T02:16:41.456472+00:00",
+  "semantic_lineage_sha256": "96c5e95caf98e75ffaca5f83f5d7b509c5b062935e56f1665a5481a20a980dcb",
+  "quiescence_preflight": {
+    "sample1": {
+      "raw_sm_pct": 1.0,
+      "eff_sm_pct": 0.067,
+      "power_w": 12.74,
+      "used_mib": 869.0,
+      "free_mib": 15193.0,
+      "total_mib": 16376.0
+    },
+    "sample2": {
+      "raw_sm_pct": 2.0,
+      "eff_sm_pct": 0.134,
+      "power_w": 12.54,
+      "used_mib": 868.0,
+      "free_mib": 15194.0,
+      "total_mib": 16376.0
+    },
+    "eff_sm_pct": 0.134,
+    "free_mib": 15193.0,
+    "used_mib": 869.0,
+    "total_mib": 16376.0,
+    "power_w": 12.74,
+    "ollama_size_vram": 0
+  },
+  "draft_k": 2,
+  "repeats": 5,
+  "n_boot": 5000,
+  "disclosure": "SphereLUT v2.1 pairs Qwen2.5-7B-Instruct 5x K(4) with distilled Qwen2.5-0.5B-Instruct 8x K(4) inside <= 4.50 GiB combined VRAM; speedup_summary compares full v2.1 runtime against plain unspeculated 7B-Instruct 5x K(4) (--draft-k 0 --no-jump-forward --no-sparse-lm-head), while marginal_spec_over_jf isolates marginal draft lift over Jump-Forward-only (--draft-k 0). llama.cpp b12987 rows report standalone single-model GGUF throughput (-ngl 99 -fa on -np 1 --no-cache-prompt --jinja, without --model-draft).",
+  "speedup_summary": {
+    "free_chatml": {
+      "base_tok_s": 143.65,
+      "jf_tok_s": 143.39,
+      "spec_tok_s": 213.22,
+      "speedup": 1.4844,
+      "ci95_low": 1.4369,
+      "ci95_high": 1.5344,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 0.0002,
+      "gate_floor": 1.35,
+      "greedy_mismatches": 0,
+      "jf_vs_plain_mismatches": 0,
+      "passes_gate": true
+    },
+    "json_crane": {
+      "base_tok_s": 155.15,
+      "jf_tok_s": 161.49,
+      "spec_tok_s": 248.98,
+      "speedup": 1.6047,
+      "ci95_low": 1.5814,
+      "ci95_high": 1.631,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 1.0,
+      "gate_floor": 1.75,
+      "greedy_mismatches": 0,
+      "jf_vs_plain_mismatches": 0,
+      "passes_gate": false
+    },
+    "tool_calling": {
+      "base_tok_s": 150.12,
+      "jf_tok_s": 326.9,
+      "spec_tok_s": 384.71,
+      "speedup": 2.5622,
+      "ci95_low": 2.4706,
+      "ci95_high": 2.6949,
+      "p_value": 0.0002,
+      "p_value_vs_gate_floor": 0.0002,
+      "gate_floor": 1.7,
+      "greedy_mismatches": 0,
+      "jf_vs_plain_mismatches": 0,
+      "passes_gate": true
+    }
+  },
+  "marginal_spec_over_jf": {
+    "free_chatml": {
+      "jf_tok_s": 143.39,
+      "spec_tok_s": 213.22,
+      "speedup": 1.487,
+      "ci95_low": 1.4398,
+      "ci95_high": 1.5364,
+      "p_value": 0.0002,
+      "greedy_mismatches": 0
+    },
+    "json_crane": {
+      "jf_tok_s": 161.49,
+      "spec_tok_s": 248.98,
+      "speedup": 1.5418,
+      "ci95_low": 1.5158,
+      "ci95_high": 1.5791,
+      "p_value": 0.0002,
+      "greedy_mismatches": 0
+    },
+    "tool_calling": {
+      "jf_tok_s": 326.9,
+      "spec_tok_s": 384.71,
+      "speedup": 1.1766,
+      "ci95_low": 1.0776,
+      "ci95_high": 1.2727,
+      "p_value": 0.0006,
+      "greedy_mismatches": 0
+    }
+  },
+  "prefix_cache_4turn": {
+    "prefix_cache_off": {
+      "turn234_prefill_ms": [
+        1896.51,
+        1895.88,
+        1923.3,
+        1891.31,
+        1895.37,
+        1927.96,
+        1886.06,
+        1902.44,
+        1935.67,
+        1884.07,
+        1906.36,
+        1936.65,
+        1886.78,
+        1914.21,
+        1934.09
+      ],
+      "mean_prefill_ms": 1907.777,
+      "max_kv_prefix_reused_tokens": 0
+    },
+    "prefix_cache_on": {
+      "turn234_prefill_ms": [
+        66.13,
+        66.13,
+        67.35,
+        65.86,
+        67.23,
+        67.71,
+        65.6,
+        66.58,
+        67.56,
+        65.15,
+        65.29,
+        66.39,
+        64.49,
+        65.51,
+        67.39
+      ],
+      "mean_prefill_ms": 66.291,
+      "max_kv_prefix_reused_tokens": 2771
+    },
+    "ttft_speedup": 28.7787,
+    "ci95_low": 28.6307,
+    "ci95_high": 28.9288,
+    "p_value_gt_1_50": 0.0002,
+    "kv_prefix_reused_tokens": 2771,
+    "passes_gate": true
+  },
+  "llamacpp": {
+    "iq2_xs": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-IQ2_XS.gguf",
+      "file_gib": 2.2995,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 192.9,
+        "tok_s_repeats": [
+          192.94,
+          193.06,
+          192.71,
+          192.69,
+          193.06
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 163.51,
+        "tok_s_repeats": [
+          162.55,
+          162.25,
+          163.77,
+          164.58,
+          164.38
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 187.51,
+        "tok_s_repeats": [
+          188.06,
+          187.46,
+          186.83,
+          187.41,
+          187.8
+        ]
+      }
+    },
+    "q2_k": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-Q2_K.gguf",
+      "file_gib": 2.8088,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 176.6,
+        "tok_s_repeats": [
+          177.57,
+          177.09,
+          177.97,
+          173.99,
+          176.4
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 134.51,
+        "tok_s_repeats": [
+          134.27,
+          134.61,
+          133.4,
+          133.71,
+          136.59
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 176.24,
+        "tok_s_repeats": [
+          176.05,
+          176.21,
+          176.27,
+          176.42,
+          176.25
+        ]
+      }
+    },
+    "q4_k_m": {
+      "gguf": "Qwen2.5-7B-Instruct.i1-Q4_K_M.gguf",
+      "file_gib": 4.3615,
+      "standalone_no_draft": true,
+      "free_chatml": {
+        "tok_s_mean": 126.05,
+        "tok_s_repeats": [
+          126.15,
+          126.07,
+          126.06,
+          125.91,
+          126.05
+        ]
+      },
+      "json_crane": {
+        "tok_s_mean": 116.04,
+        "tok_s_repeats": [
+          116.03,
+          115.66,
+          116.24,
+          116.15,
+          116.15
+        ]
+      },
+      "tool_calling": {
+        "tok_s_mean": 123.0,
+        "tok_s_repeats": [
+          123.76,
+          122.89,
+          122.67,
+          122.82,
+          122.86
+        ]
+      }
+    }
+  }
+}
