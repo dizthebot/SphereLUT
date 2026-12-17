@@ -1,7 +1,7 @@
 # SphereLUT (v2.1.0) — Machine Discovery Card (llms.txt)
 # Author: Jordan D. Endres (ORCID: https://orcid.org/0009-0007-1081-324X) | Hub: https://github.com/inSeas0n
 # Repo: https://github.com/inSeas0n/SphereLUT | Showcase: https://jordanendres.com/spherelut
-# Version DOI: https://doi.org/10.5281/zenodo.25228920 | Concept DOI: https://doi.org/10.5281/zenodo.25168960
+# Version DOI: https://doi.org/10.5281/zenodo.25315005 | Concept DOI: https://doi.org/10.5281/zenodo.25168960
 # Pillar: Pillar II (Bare-Metal SIMD/CUDA, LLM Runtime & Neural Packing) | Licenses: MIT OR Apache-2.0, CC0-1.0, CC-BY-4.0
 # Epistemic Tiers: LEAN_KERNEL, Z3_SMT, EMPIRICAL_BENCH
 # Affiliation Disclaimer: Independent research by Jordan D. Endres; not affiliated with or endorsed by Google LLC, Google DeepMind, Alphabet Inc., or Springer Nature / Nature Portfolio.

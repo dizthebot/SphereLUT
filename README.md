@@ -76,8 +76,8 @@ pytest tests/ -q
   month     = dec,
   version   = {2.1.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25168960},
-  url       = {https://doi.org/10.5281/zenodo.25168960}
+  doi       = {10.5281/zenodo.25315005},
+  url       = {https://doi.org/10.5281/zenodo.25315005}
 }
 ```
 
