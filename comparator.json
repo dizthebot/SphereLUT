@@ -1,0 +1,66 @@
+{
+  "schema_version": "palomar-comparator-v1",
+  "challenge_module": "Challenge",
+  "solution_module": "SphereLUT",
+  "theorem_names": [
+    "DualBentK4.dual_bent_table_56b_symmetric",
+    "DualBentK4.dual_bent_k4_all_16384_lines",
+    "DualBentK4.dual_bent_k4_sign_symmetry",
+    "DualBentK4.invSkew4_card",
+    "DualBentK4.no_f2_linear_kerdock_dim3",
+    "DualBentK4.histogram_pv_exact",
+    "RmsRescaling.double_quant_nsr_strict",
+    "RmsRescaling.mse_mmse_lt_rms",
+    "RmsRescaling.mse_rms_lt_unbiased",
+    "RmsRescaling.kkt_asymmetric_rate_dominance",
+    "RmsRescaling.rms_exact_unit_variance",
+    "SpecGrammarLUT.masked_lk_step_exact_marginal",
+    "SpecGrammarLUT.masked_lk_singleton_and_empty",
+    "SpecGrammarLUT.masked_lk_multistep_exact",
+    "SpecGrammarLUT.immediate_prefill_obs_equiv",
+    "SpecGrammarLUT.fused_fd_obs_equiv",
+    "SpecGrammarLUT.fused_fd_terminal_equiv",
+    "SpecGrammarLUT.prefix_rms_squared_variance_conservation",
+    "SpecGrammarLUT.kv_map_spec_rollback_invariance",
+    "SpecGrammarLUT.kv_map_stale_tail_overwrite_safe",
+    "SpecGrammarLUT.lcp_prefix_kv_reuse_sound",
+    "SpecGrammarLUT.dual_engine_prefix_sync_exact",
+    "SpecGrammarLUT.prefix_mismatch_not_sound",
+    "SpecGrammarLUT.tool_phase_fd_obs_equiv",
+    "SpecGrammarLUT.tool_phase_lk_multistep_exact",
+    "SpecGrammarLUT.tool_phase_max_calls_invariant"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "enable_nanoda": true,
+  "lake_dir": "lean",
+  "lean_toolchain": "leanprover/lean4:v4.36.0",
+  "challenge_file": "lean/Challenge.lean",
+  "comparator_hash": "b0de27c6c51c43d0cc21dd970d9b2f1638e3f5cc3ebc19b39e2b2bb5f1bacf56",
+  "file_sha256": {
+    "lean/Challenge.lean": "3cb343bb553e915ce7932b6f55f02e4578e82f3a950db2a34e59748192f744f1",
+    "lean/SphereLUT.lean": "9e581845f41687f19da16d27483c232a52207e75a76e9fff16d9785f154fa369",
+    "lean/lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
+    "lean/lakefile.toml": "af2d905f00f36e1e841e1f93636ecba0a05e97a1ed24b70985a63fba5a022134",
+    "lean/lake-manifest.json": "752d51af38f5dc182b86aa9a86ce2410f3b21b984f55c2585928de28ea6c3321"
+  },
+  "paranoid_kernel_receipt": {
+    "lean_check_level": "KERNEL_PARANOID",
+    "kernels_passed": [
+      "con-leche",
+      "con-ron",
+      "lean-kernel-challenge",
+      "leanchecker-paranoid",
+      "nanoda_bin"
+    ],
+    "kernels_skipped": [
+      "lean4lean:incompatible_olean_header_v4.36.0"
+    ],
+    "paranoid_theorems_checked": 26,
+    "note": "100% Pure-Init Lean 4.36.0 (0 Mathlib, 0 sorryAx, 0 native_decide); full NDJSON export of all 26 Challenge.lean theorems replays cleanly across leanchecker-paranoid, nanoda_bin, con-leche, and con-ron.",
+    "verify_command": "agy-verify publish-audit --repo SphereLUT --paranoid --palomar-ready --pretty"
+  }
+}

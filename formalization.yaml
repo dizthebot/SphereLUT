@@ -1,0 +1,347 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathlib-initiative/formalization.yaml/main/schema/v0.4.schema.json
+version: "v0.4"
+
+project:
+  name: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs"
+  description: >-
+    Pure Init-only Lean 4 (v4.36.0, 0 Mathlib) formalization proving all 26 core theorems of
+    SphereLUT v2.1.0 (SpecGrammarLUT) across DualBentK4Proof (6 theorems: 56-byte Dual-Bent
+    K(4) inner-product table parity across all 16,384 line pairs, sign-flip symmetry,
+    Chevalley-Warning dim-3 F_2-linear obstruction, and exact codebook-histogram P@V linearity),
+    RmsRescalingProof (5 theorems: double-quantization NSR strict excess, strict MSE ordering
+    MMSE < RMS-Matched < Unbiased, asymmetric KKT rate dominance, and exact RMS unit variance),
+    and SpecGrammarProof (15 theorems: T1 stateful masked Leviathan-Kalman exactness, T2
+    Immediate-Prefill F and Fused F+D observational equivalence, T3 orthogonal-stage squared RMS
+    conservation, T4 positional KV-cache rollback and stale-tail overwrite invariance, T5a LCP
+    prefix-KV reuse soundness, dual-engine sync, and mismatch counterexample, and T5b 7-phase
+    dynamic tool-call automaton equivalence and bounded-call safety). Restated and axiom-pinned
+    in lean/Challenge.lean (26 audited theorems, strictly <= {propext, Classical.choice, Quot.sound}
+    with 10/26 strictly <= {propext, Quot.sound}, 0 sorryAx, 0 native_decide), independently
+    replayed across 5 kernels (Lean 4.36.0, leanchecker-paranoid, nanoda_bin, con-leche, con-ron)
+    and paired with 5 failing negative controls (lean/neg/).
+  authors:
+    - "Jordan D. Endres"
+  responsible_maintainers:
+    - "Jordan D. Endres"
+  license: "(MIT OR Apache-2.0) AND CC0-1.0"
+
+classification:
+  arxiv:
+    - "cs.LG"
+    - "cs.AR"
+    - "cs.IT"
+    - "cs.LO"
+  msc2020:
+    - "94B05"
+    - "68T07"
+    - "68Q45"
+    - "68V15"
+
+sources:
+  - title: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs"
+    authors:
+      - "Jordan D. Endres"
+    id: "https://doi.org/10.5281/zenodo.25315005"
+    type: "article"
+    location: "Section 2 & Table 1 (DualBentK4, RmsRescaling, and SpecGrammarLUT Theorems T1-T5b)"
+    relationship: "formalizes"
+    license: "CC-BY-4.0"
+    author_endorsement: "participated"
+    note: "Version v2.1.0 DOI: https://doi.org/10.5281/zenodo.25315005; Concept DOI: https://doi.org/10.5281/zenodo.25168960; manuscript source at paper/main.tex."
+
+related_formalizations:
+  - id: "https://github.com/pmhayden/passive-quantum-memory"
+    relationship: "other"
+    note: >-
+      Structural alignment with Patrick Hayden's Palomar minimal-import Challenge.lean,
+      formalization.yaml (v0.4), and comparator.json verification convention (arXiv:2611.21749);
+      mathematically independent lattice-native LLM and speculative grammar decoding formalization
+      using Pure-Init Lean 4.36.0 with zero Mathlib.
+
+automation:
+  methods:
+    - method: "agent"
+      models:
+        - "Gemini 4 Neon xHigh"
+      framework: "Antigravity"
+      tool_setup: "Pure-Init Lean 4.36.0 Lake build, #guard_msgs exact axiom pinning, 5/5 negative controls, and agy-verify 5-kernel replay"
+      cost:
+        hardware: "CPU-only Lean 4.36.0 verification (0 B GPU)"
+  notes: >-
+    Research direction, proof architecture, and verification gates were directed and reviewed by
+    Jordan D. Endres with AI assistance from Gemini 4 Neon xHigh; all Lean 4.36.0 theorems,
+    negative controls, and independent external kernel replays (leanchecker-paranoid, nanoda_bin,
+    con-leche, con-ron) were independently machine-checked.
+    Independent research by Jordan D. Endres; not affiliated with, endorsed by, sponsored by, or
+    officially connected to Google LLC, Google DeepMind, Alphabet Inc., or Springer Nature / Nature
+    Portfolio.
+
+status:
+  scope: >-
+    Covers 5 positive Pure-Init Lean 4.36.0 files (DualBentK4Proof.lean, RmsRescalingProof.lean,
+    SpecGrammarProof.lean, umbrella SphereLUT.lean, and minimal-import Challenge.lean; 50 total
+    positive theorems, 0 sorry, 0 Mathlib) and 5 failing negative controls (lean/neg/). The
+    minimal-import Challenge.lean audits all 26 core paper theorems spanning DualBentK4 (6),
+    RmsRescaling (5), and SpecGrammarLUT T1-T5b (15), pinning exact live axioms strictly within
+    {propext, Classical.choice, Quot.sound} (10/26 strictly <= {propext, Quot.sound}, 2/26
+    zero-axiom, 0 sorryAx, 0 native_decide).
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms:
+    - "propext"
+    - "Classical.choice"
+    - "Quot.sound"
+  lean_toolchain: "leanprover/lean4:v4.36.0"
+  challenge_file: "lean/Challenge.lean"
+  verification_command: "cd lean && lake build && agy-verify publish-audit --repo SphereLUT --paranoid --palomar-ready --pretty"
+  main_results:
+    - declaration: "DualBentK4.dual_bent_table_56b_symmetric"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms: []
+      comparator_config: "comparator.json"
+    - declaration: "DualBentK4.dual_bent_k4_all_16384_lines"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "DualBentK4.dual_bent_k4_sign_symmetry"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "DualBentK4.invSkew4_card"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+      comparator_config: "comparator.json"
+    - declaration: "DualBentK4.no_f2_linear_kerdock_dim3"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+      comparator_config: "comparator.json"
+    - declaration: "DualBentK4.histogram_pv_exact"
+      file: "lean/DualBentK4Proof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "RmsRescaling.double_quant_nsr_strict"
+      file: "lean/RmsRescalingProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "RmsRescaling.mse_mmse_lt_rms"
+      file: "lean/RmsRescalingProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "RmsRescaling.mse_rms_lt_unbiased"
+      file: "lean/RmsRescalingProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "RmsRescaling.kkt_asymmetric_rate_dominance"
+      file: "lean/RmsRescalingProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "RmsRescaling.rms_exact_unit_variance"
+      file: "lean/RmsRescalingProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.masked_lk_step_exact_marginal"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.masked_lk_singleton_and_empty"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.masked_lk_multistep_exact"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.immediate_prefill_obs_equiv"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.fused_fd_obs_equiv"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.fused_fd_terminal_equiv"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.prefix_rms_squared_variance_conservation"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.kv_map_spec_rollback_invariance"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.kv_map_stale_tail_overwrite_safe"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.lcp_prefix_kv_reuse_sound"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.dual_engine_prefix_sync_exact"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.prefix_mismatch_not_sound"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.tool_phase_fd_obs_equiv"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.tool_phase_lk_multistep_exact"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "SpecGrammarLUT.tool_phase_max_calls_invariant"
+      file: "lean/SpecGrammarProof.lean"
+      sorry_count: 0
+      axioms: []
+      comparator_config: "comparator.json"
+
+fidelity:
+  divergences: >-
+    All 26 core theorems in lean/Challenge.lean are 100% Pure-Init Lean 4.36.0 (0 Mathlib,
+    0 sorryAx, 0 native_decide), formalized over exact integer/rational (Nat/Int/PosQ) arithmetic
+    and abstract grammar-DFA, positional KV-cache, and 7-phase agentic FSM state models.
+    Theorem T1 explicitly scopes exact Leviathan-Kalman target-distribution identity to exact
+    head_mode=fp16 target probabilities, and Theorem T3 assumes orthogonal equal-norm stage vectors.
+    Floating-point QAT training, CUDA sm_89 dynamic NVRTC / Zen 5 AVX-512 throughput benchmarks,
+    16/16 PyTorch parity checks, and live MicroOre v2 Z3 HTTP server gates are validated in Python
+    and C++20 and SHA-256 pinned in results/ rather than claimed as Lean theorems.
+
+review:
+  status: "author-verified"
+  notes: >-
+    Verified end-to-end via Pure-Init Lean 4.36.0 Lake build (16 jobs, 0 sorry, 0 warnings),
+    strict Challenge.lean #guard_msgs exact axiom pinning (26/26 theorems <= {propext,
+    Classical.choice, Quot.sound}; 10/26 strictly <= {propext, Quot.sound}; 2/26 zero-axiom),
+    isolated temp-copy T2-HN1 axiom-pollution rejection (both sorry and Classical.choice fail
+    #guard_msgs), 5/5 failing negative controls (lean/neg/), CPU-only pytest suite (0 B GPU),
+    and agy-verify publish-audit --repo SphereLUT --paranoid --palomar-ready --check-ux passing
+    all 5 kernels (lean-kernel-challenge, leanchecker-paranoid, nanoda_bin, con-leche, con-ron).
+
+alignment:
+  namespace: "SphereLUT"
+  statements:
+    - source: "Paper Table 1: DualBentK4 (56-Byte Dual-Bent K(4) Table Parity, Chevalley-Warning Dim-3 Obstruction & Histogram P@V Exactness)"
+      lean: "DualBentK4.{dual_bent_table_56b_symmetric,dual_bent_k4_all_16384_lines,dual_bent_k4_sign_symmetry,invSkew4_card,no_f2_linear_kerdock_dim3,histogram_pv_exact}"
+      file: "lean/DualBentK4Proof.lean"
+      status: "Proved"
+    - source: "Paper Table 1: RmsRescaling (Double-Quant NSR Strict Excess, Strict MSE Ordering, KKT Asymmetric Rate Dominance & Exact RMS Unit Variance)"
+      lean: "RmsRescaling.{double_quant_nsr_strict,mse_mmse_lt_rms,mse_rms_lt_unbiased,kkt_asymmetric_rate_dominance,rms_exact_unit_variance}"
+      file: "lean/RmsRescalingProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T1 (Multi-Step Stateful Masked Leviathan-Kalman Exact Identity incl. |M| in {0, 1})"
+      lean: "SpecGrammarLUT.{masked_lk_step_exact_marginal,masked_lk_singleton_and_empty,masked_lk_multistep_exact}"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T2 (Immediate-Prefill F & Fused F+D Observational Equivalence incl. Terminal EOS)"
+      lean: "SpecGrammarLUT.{immediate_prefill_obs_equiv,fused_fd_obs_equiv,fused_fd_terminal_equiv}"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T3 (Orthogonal-Stage Prefix RMS Squared Variance Conservation)"
+      lean: "SpecGrammarLUT.prefix_rms_squared_variance_conservation"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T4 (Abstract Positional KV-Map Rollback & Stale-Tail Overwrite Invariance)"
+      lean: "SpecGrammarLUT.{kv_map_spec_rollback_invariance,kv_map_stale_tail_overwrite_safe}"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T5a (LCP Prefix-KV Reuse Soundness, Dual-Engine Sync & Positive Prefix-Mismatch Counterexample)"
+      lean: "SpecGrammarLUT.{lcp_prefix_kv_reuse_sound,dual_engine_prefix_sync_exact,prefix_mismatch_not_sound}"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"
+    - source: "Paper Theorem T5b (7-Phase Dynamic <tool_call> Automaton F+D Equivalence, L-K Exactness & Bounded-Call Safety)"
+      lean: "SpecGrammarLUT.{tool_phase_fd_obs_equiv,tool_phase_lk_multistep_exact,tool_phase_max_calls_invariant}"
+      file: "lean/SpecGrammarProof.lean"
+      status: "Proved"

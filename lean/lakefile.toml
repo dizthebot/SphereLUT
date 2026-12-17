@@ -1,6 +1,6 @@
 name = "lattice_llm_proofs"
 version = "0.1.0"
-defaultTargets = ["DualBentK4Proof", "RmsRescalingProof", "SpecGrammarProof"]
+defaultTargets = ["DualBentK4Proof", "RmsRescalingProof", "SpecGrammarProof", "SphereLUT", "Challenge"]
 
 [[lean_lib]]
 name = "DualBentK4Proof"
@@ -10,3 +10,9 @@ name = "RmsRescalingProof"
 
 [[lean_lib]]
 name = "SpecGrammarProof"
+
+[[lean_lib]]
+name = "SphereLUT"
+
+[[lean_lib]]
+name = "Challenge"
