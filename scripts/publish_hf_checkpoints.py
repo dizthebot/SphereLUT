@@ -42,21 +42,22 @@ def sha256_file(path: Path) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Upload SphereLUT .slm checkpoints to HuggingFace Hub")
     parser.add_argument("--repo-id", type=str, default=DEFAULT_REPO_ID)
+    parser.add_argument("--hf-dir", type=Path, default=HF_DIR, help="Directory containing README.md and SHA256SUMS.txt")
     parser.add_argument("--slm-dir", type=Path, required=True, help="Directory containing the .slm file(s) to upload")
     parser.add_argument("--only", type=str, nargs="*", default=None, help="Optional subset of checkpoint filenames to verify & upload")
     parser.add_argument("--skip-hash", action="store_true", help="Skip pre-upload SHA-256 check (not recommended)")
     parser.add_argument("--dry-run", action="store_true", help="Verify files and hashes without uploading")
     args = parser.parse_args()
 
-    sums_path = HF_DIR / "SHA256SUMS.txt"
-    readme_path = HF_DIR / "README.md"
+    sums_path = args.hf_dir / "SHA256SUMS.txt"
+    readme_path = args.hf_dir / "README.md"
     expected = parse_checksums(sums_path)
     if args.only:
         want = set(args.only)
         expected = [(fn, sha) for fn, sha in expected if fn in want]
         unknown = want - {fn for fn, _ in expected}
         if unknown:
-            print(f"ERROR: unknown --only checkpoint(s) not in hf/SHA256SUMS.txt: {sorted(unknown)}", file=sys.stderr)
+            print(f"ERROR: unknown --only checkpoint(s) not in {sums_path}: {sorted(unknown)}", file=sys.stderr)
             sys.exit(1)
 
     missing = [fn for fn, _ in expected if not (args.slm_dir / fn).is_file()]

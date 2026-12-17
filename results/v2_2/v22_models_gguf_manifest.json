@@ -1,0 +1,49 @@
+{
+  "schema_version": "spherelut_v2_2_gguf_manifest_v1",
+  "created_utc": "2026-12-17T16:21:21.992760+00:00",
+  "source_family": "bartowski/Qwen_Qwen3-14B-GGUF",
+  "source_revision_sha": "bd080f768a6401c2d5a7fa53a2e50cd8218a9ce2",
+  "imatrix_calibrated": true,
+  "models": {
+    "llamacpp_iq2_xs": {
+      "hf_repo": "bartowski/Qwen_Qwen3-14B-GGUF",
+      "revision_sha": "bd080f768a6401c2d5a7fa53a2e50cd8218a9ce2",
+      "filename": "Qwen_Qwen3-14B-IQ2_XS.gguf",
+      "local_path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen_Qwen3-14B-IQ2_XS.gguf",
+      "size_bytes": 4691589152,
+      "size_gib": 4.3694,
+      "sha256": "7277e485b898f8fa7945f701c406401f683e5b49107e3c2f42907e829375f4d1",
+      "lfs_sha256_verified": true
+    },
+    "llamacpp_q2_k": {
+      "hf_repo": "bartowski/Qwen_Qwen3-14B-GGUF",
+      "revision_sha": "bd080f768a6401c2d5a7fa53a2e50cd8218a9ce2",
+      "filename": "Qwen_Qwen3-14B-Q2_K.gguf",
+      "local_path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen_Qwen3-14B-Q2_K.gguf",
+      "size_bytes": 5753984032,
+      "size_gib": 5.3588,
+      "sha256": "4496a2dc7805120ae48c381e41bc81abee89eb7a82c5f33f72868f5d973e2cb2",
+      "lfs_sha256_verified": true
+    },
+    "llamacpp_q4_k_m": {
+      "hf_repo": "bartowski/Qwen_Qwen3-14B-GGUF",
+      "revision_sha": "bd080f768a6401c2d5a7fa53a2e50cd8218a9ce2",
+      "filename": "Qwen_Qwen3-14B-Q4_K_M.gguf",
+      "local_path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen_Qwen3-14B-Q4_K_M.gguf",
+      "size_bytes": 9001753632,
+      "size_gib": 8.3835,
+      "sha256": "915913e22399475dbe6c968ac014d9f1fbe08975e489279aede9d5c7b2c98eb6",
+      "lfs_sha256_verified": true
+    },
+    "bf16_ref": {
+      "hf_repo": "bartowski/Qwen_Qwen3-14B-GGUF",
+      "revision_sha": "bd080f768a6401c2d5a7fa53a2e50cd8218a9ce2",
+      "filename": "Qwen_Qwen3-14B-bf16.gguf",
+      "local_path": "C:\\Antigravity\\Research\\lattice_llm_frontier\\cache\\gguf\\Qwen_Qwen3-14B-bf16.gguf",
+      "size_bytes": 29543423776,
+      "size_gib": 27.5145,
+      "sha256": "9677a58b0fa8da7771a4d8cc8080208ce02a32ab21305ded10a3798766132d3a",
+      "lfs_sha256_verified": true
+    }
+  }
+}

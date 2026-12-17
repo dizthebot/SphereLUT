@@ -136,6 +136,7 @@ def main() -> int:
     ap.add_argument("--head-mode", choices=("fp16", "mips10"), default="fp16")
     ap.add_argument("--draft-head-mode", choices=("auto", "fp16", "mips10"), default="auto")
     ap.add_argument("--v21-agentic", action="store_true", help="Enable v2.1 live tools/stop/HTTP 400/--prefix-cache gates")
+    ap.add_argument("--qwen3", action="store_true", help="Enable v2.2 Qwen3 native reasoning_content + thinking mode gates")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
 
@@ -157,6 +158,8 @@ def main() -> int:
         "--host", "127.0.0.1",
         "--port", str(port),
     ]
+    if args.qwen3:
+        cmd.extend(["--thinking", "auto"])
     eff_k = args.draft_k if args.draft_k > 0 else 4
     if args.draft_model is not None:
         cmd.extend(["--draft-model", str(args.draft_model), "--draft-k", str(eff_k)])
@@ -258,9 +261,17 @@ def main() -> int:
                 },
             )
             assert st == 200, f"Live task {task['id']} HTTP {st}: {resp}"
-            content = resp["choices"][0]["message"]["content"]
-            assert "</think>" in content, f"Missing </think> in CRANE response: {content!r}"
-            json_part = content.split("</think>", 1)[1].strip()
+            msg_obj = resp["choices"][0]["message"]
+            content = str(msg_obj.get("content") or "")
+            reasoning = str(msg_obj.get("reasoning_content") or "")
+            if args.qwen3:
+                assert ("</think>" in content) or bool(reasoning), (
+                    f"Missing </think> or reasoning_content in Qwen3 CRANE response: {msg_obj!r}"
+                )
+                json_part = content.split("</think>", 1)[1].strip() if "</think>" in content else content.strip()
+            else:
+                assert "</think>" in content, f"Missing </think> in CRANE response: {content!r}"
+                json_part = content.split("</think>", 1)[1].strip()
             parsed = json.loads(json_part)
             y_pred = int(parsed["intermediate_y"])
             z_pred = int(parsed["final_z"])
@@ -282,6 +293,7 @@ def main() -> int:
                 "parsed": parsed,
                 "expected": {"intermediate_y": x_v + a_v, "final_z": (x_v + a_v) * b_v},
                 "raw_content": content,
+                "reasoning_content": reasoning,
             })
 
         # 3. Deterministic KV-isolation check: re-run live_0 after live_3 and verify bit-exact match
@@ -300,7 +312,11 @@ def main() -> int:
             },
         )
         assert st_iso == 200
-        kv_isolated_exact = (resp_iso["choices"][0]["message"]["content"] == live_records[0]["raw_content"])
+        iso_msg = resp_iso["choices"][0]["message"]
+        kv_isolated_exact = (
+            str(iso_msg.get("content") or "") == live_records[0]["raw_content"]
+            and str(iso_msg.get("reasoning_content") or "") == live_records[0]["reasoning_content"]
+        )
         assert kv_isolated_exact, "KV isolation failed across sequential --serve requests!"
 
         # 4. Mandatory MicroOre v2 Z3 Anti-Vacuity & Negative Controls
@@ -495,22 +511,56 @@ def main() -> int:
             assert st_mt == 200 and "23" in str(r_mt["choices"][0]["message"].get("content") or "")
 
             # 5c. Live stop sequence truncation
-            st_stop, r_stop = _http_post_json(
-                f"{base_url}/v1/chat/completions",
-                {
-                    "messages": [{"role": "user", "content": "Output the exact line: alpha STOP omega"}],
-                    "stop": ["STOP"],
-                    "max_tokens": 32,
-                    "temperature": 0.0,
-                },
-            )
+            stop_req: dict[str, Any] = {
+                "messages": [{"role": "user", "content": "Output the exact line: alpha STOP omega"}],
+                "stop": ["STOP"],
+                "max_tokens": 32,
+                "temperature": 0.0,
+            }
+            if args.qwen3:
+                stop_req["chat_template_kwargs"] = {"enable_thinking": False}
+            st_stop, r_stop = _http_post_json(f"{base_url}/v1/chat/completions", stop_req)
             assert st_stop == 200
             stop_txt = str(r_stop["choices"][0]["message"].get("content") or "")
             assert "STOP" not in stop_txt
 
+            qwen3_think_gate: dict[str, Any] | None = None
+            if args.qwen3:
+                st_ton, r_ton = _http_post_json(
+                    f"{base_url}/v1/chat/completions",
+                    {
+                        "messages": [{"role": "user", "content": "What is 19 + 23?"}],
+                        "chat_template_kwargs": {"enable_thinking": True},
+                        "max_think_tokens": 96,
+                        "max_tokens": 160,
+                        "temperature": 0.0,
+                    },
+                )
+                assert st_ton == 200
+                m_ton = r_ton["choices"][0]["message"]
+                assert bool(m_ton.get("reasoning_content")) and "42" in str(m_ton.get("content") or "")
+                st_toff, r_toff = _http_post_json(
+                    f"{base_url}/v1/chat/completions",
+                    {
+                        "messages": [{"role": "user", "content": "What is 19 + 23? Answer with the number only."}],
+                        "chat_template_kwargs": {"enable_thinking": False},
+                        "max_tokens": 16,
+                        "temperature": 0.0,
+                    },
+                )
+                assert st_toff == 200
+                m_toff = r_toff["choices"][0]["message"]
+                assert not m_toff.get("reasoning_content") and "42" in str(m_toff.get("content") or "")
+                qwen3_think_gate = {
+                    "thinking_on_reasoning_populated": True,
+                    "thinking_on_answer_exact": True,
+                    "thinking_off_no_reasoning_leak": True,
+                    "thinking_off_answer_exact": True,
+                }
+
             # 5d. Clean baseline for partial-LCP stale-tail isolation check
             shared_sys = ("Formal systems verification and deterministic prefix cache semantics. ") * 20
-            req_pc_a = {
+            req_pc_a: dict[str, Any] = {
                 "messages": [
                     {"role": "system", "content": shared_sys},
                     {"role": "user", "content": "Write a detailed paragraph explaining orthogonal rotations, Kerdock lattices, and block-LDLQ Hessian conditioning."},
@@ -518,7 +568,7 @@ def main() -> int:
                 "max_tokens": 24,
                 "temperature": 0.0,
             }
-            req_pc_b = {
+            req_pc_b: dict[str, Any] = {
                 "messages": [
                     {"role": "system", "content": shared_sys},
                     {"role": "user", "content": "What is 19 + 23? Answer with the number only."},
@@ -526,6 +576,9 @@ def main() -> int:
                 "max_tokens": 16,
                 "temperature": 0.0,
             }
+            if args.qwen3:
+                req_pc_a["chat_template_kwargs"] = {"enable_thinking": False}
+                req_pc_b["chat_template_kwargs"] = {"enable_thinking": False}
             st_b_clean, r_b_clean = _http_post_json(f"{base_url}/v1/chat/completions", req_pc_b)
             assert st_b_clean == 200 and int(r_b_clean["timings"]["kv_prefix_reused_tokens"]) == 0
 
@@ -589,6 +642,7 @@ def main() -> int:
                 "live_stop_truncation_pass": True,
                 "prefix_cache_reused_tokens": reused_pb,
                 "prefix_cache_partial_lcp_stale_tail_exact": partial_lcp_exact,
+                "qwen3_thinking_gate": qwen3_think_gate,
             }
 
         report = {
