@@ -1,0 +1,102 @@
+{
+  "schema_version": "spherelut_v2_2_qwen3_14b_qat_probe_v1",
+  "generated_utc": "2026-12-17T17:19:19.960456+00:00",
+  "passed": true,
+  "max_vram_gib_cap": 12.5,
+  "selected_pv_group_layers": 1,
+  "peak_vram_gib": 12.272,
+  "val_kl_start": 0.150476,
+  "val_kl_after": 0.110278,
+  "val_kl_delta": -0.040198,
+  "codebook_max_drift": 0.0,
+  "attempts": [
+    {
+      "pv_group_layers": 2,
+      "passed": false,
+      "error": "CUDA OOM: CUDA out of memory. Tried to allocate 2.00 MiB. GPU 0 has a total capacity of 15.99 GiB of which 707.65 MiB is free. Process 2304 has 17179869184.00 GiB memory in use. Process 12520 has 17179869184.00 GiB memory in use. Process 7488 has 17179869184.00 GiB memory in use. Process 10764 has 17179869184.00 GiB memory in use. Process 6660 has 17179869184.00 GiB memory in use. Process 15016 has 17179869184.00 GiB memory in use. Process 15860 has 17179869184.00 GiB memory in use. Process 16632 has 17179869184.00 GiB memory in use. Process 16544 has 17179869184.00 GiB memory in use. Process 17068 has 17179869184.00 GiB memory in use. Process 51428 has 17179869184.00 GiB memory in use. Process 13444 has 17179869184.00 GiB memory in use. Process 59784 has 17179869184.00 GiB memory in use. Process 72608 has 17179869184.00 GiB memory in use. Process 64148 has 17179869184.00 GiB memory in use. Process 61320 has 17179869184.00 GiB memory in use. Process 71324 has 17179869184.00 GiB memory in use. Process 65812 has 17179869184.00 GiB memory in use. Process 77404 has 17179869184.00 GiB memory in use. Process 82632 has 17179869184.00 GiB memory in use. Process 79184 has 17179869184.00 GiB memory in use. Including non-PyTorch memory, this process has 17179869184.00 GiB memory in use. 13.43 GiB allowed; Of the allocated memory 13.24 GiB is allocated by PyTorch, and 212.30 MiB is reserved by PyTorch but unallocated. expandable_segments is enabled. If instead the process is running out of virtual address space (VSZ), expandable segments may be over-reserving VA (each segment reserves ~9/8 of device memory, times the number of streams); reduce it via PYTORCH_CUDA_ALLOC_CONF expandable_segments_reserve / expandable_segments_reserve_by_class.",
+      "wall_s": 66.91
+    },
+    {
+      "pv_group_layers": 1,
+      "steps_run": 15,
+      "peak_vram_gib": 12.272,
+      "val_kl_start": 0.150476,
+      "val_kl_after": 0.110278,
+      "val_kl_delta": -0.040198,
+      "nan_steps": 0,
+      "codebook_max_drift": 0.0,
+      "group_history": [
+        {
+          "group": 0,
+          "layers": "0-0",
+          "steps": 5,
+          "val_kl_pre": 0.150476,
+          "val_kl_post": 0.123963,
+          "delta_kl": -0.026513,
+          "accepted": true,
+          "flips": 2042226,
+          "flip_pct": 1.979,
+          "wall_s": 174.6
+        },
+        {
+          "group": 1,
+          "layers": "1-1",
+          "steps": 5,
+          "val_kl_pre": 0.123963,
+          "val_kl_post": 0.110376,
+          "delta_kl": -0.013587,
+          "accepted": true,
+          "flips": 277516,
+          "flip_pct": 0.269,
+          "wall_s": 174.7
+        },
+        {
+          "group": 2,
+          "layers": "2-2",
+          "steps": 5,
+          "val_kl_pre": 0.110376,
+          "val_kl_post": 0.110278,
+          "delta_kl": -9.8e-05,
+          "accepted": true,
+          "flips": 47321,
+          "flip_pct": 0.046,
+          "wall_s": 174.0
+        }
+      ],
+      "ok_vram": true,
+      "ok_kl": true,
+      "ok_cb": true,
+      "ok_nan": true,
+      "passed": true,
+      "wall_s": 556.56
+    }
+  ],
+  "quiescence_preflight": {
+    "passed": true,
+    "sample_gap_s": 3.5,
+    "sample_1": {
+      "timestamp_utc": "2026-12-17T17:08:51.499202+00:00",
+      "util_gpu_pct": 22.0,
+      "cur_sm_mhz": 210.0,
+      "max_sm_mhz": 3135.0,
+      "power_w": 13.35,
+      "used_mib": 939.0,
+      "free_mib": 15123.0,
+      "total_mib": 16376.0,
+      "compute_procs": [],
+      "ollama_size_vram_bytes": 0
+    },
+    "sample_2": {
+      "timestamp_utc": "2026-12-17T17:08:55.104623+00:00",
+      "util_gpu_pct": 22.0,
+      "cur_sm_mhz": 210.0,
+      "max_sm_mhz": 3135.0,
+      "power_w": 12.97,
+      "used_mib": 939.0,
+      "free_mib": 15123.0,
+      "total_mib": 16376.0,
+      "compute_procs": [],
+      "ollama_size_vram_bytes": 0
+    }
+  }
+}

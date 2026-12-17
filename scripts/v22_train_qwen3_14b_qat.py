@@ -358,6 +358,8 @@ def run_vram_kl_probe(
             return prev
 
     quiescence = wait_and_verify_gpu_quiescence(timeout_s=wait_gpu_timeout, label="m2-14b-probe")
+    # Hard allocator ceiling (0.84 * 16 GiB = 13.4 GiB) prevents silent Windows WDDM shared-RAM thrashing
+    torch.cuda.set_per_process_memory_fraction(0.84)
     snap_dir = _resolve_local_snapshot(model_id)
     shard_paths = sorted(teacher_dir.glob("train_shard_*.pt"))
     val_path = teacher_dir / "val_shard.pt"
@@ -546,6 +548,7 @@ def run_full_qat_and_export(
 
     pv_group_layers = int(probe_summary["selected_pv_group_layers"])
     quiescence = wait_and_verify_gpu_quiescence(timeout_s=wait_gpu_timeout, label="m2-14b-qat")
+    torch.cuda.set_per_process_memory_fraction(0.84)
     set_deterministic_env(SEED, strict_ref=True)
 
     holdout_sha_before = sha256_file(BASE_HOLDOUT_MANIFEST)
