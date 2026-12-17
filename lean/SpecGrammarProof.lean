@@ -1108,6 +1108,248 @@ theorem tool_phase_max_calls_invariant {DfaState Tok : Type}
       | some t =>
           exact ih (G.step s t) (G.hCallsBounded s t (hpick s t hp) hinit)
 
+/-! ## T6b: Qwen3 Native Single-Token `</think>` CRANE, Empty-Prefix Equivalence & Partition Bijection -/
+
+/-- Full 9-phase Qwen3 CRANE + OpenAI Tools grammar automaton (extends 7-phase `AgentPhase`
+    with explicit `InJson` and unconstrained `FreeAfterThink` for free-chat thinking budgets). -/
+inductive Qwen3Phase where
+  | DirectGrammar
+  | Thinking
+  | InjectingTokens
+  | InJson
+  | ToolAutoFree
+  | InToolCall
+  | AfterToolCall
+  | ToolForbidFree
+  | FreeAfterThink
+  deriving DecidableEq
+
+/-- Full deterministic state of the Qwen3 CRANE / Tools automaton. -/
+structure Qwen3FsmState (DfaState Tok : Type) where
+  phase : Qwen3Phase
+  postInjectPhase : Qwen3Phase
+  injectTokens : List Tok
+  injectIdx : Nat
+  thinkTokens : Nat
+  maxThinkTokens : Nat
+  toolCallsEmitted : Nat
+  maxToolCalls : Nat
+  dfaState : DfaState
+  terminated : Bool
+  deriving DecidableEq
+
+/-- Well-formed Qwen3 native-`<think>` grammar specification:
+    - Single native token `thinkCloseTok` (e.g., `151668`) exits `Thinking` deterministically in 1 step;
+    - Reaching `maxThinkTokens` on any non-closing token enters `InjectingTokens` (Jump-Forward `</think>\n\n`). -/
+structure Qwen3GrammarSpec (DfaState Tok : Type) where
+  step : Qwen3FsmState DfaState Tok → Tok → Qwen3FsmState DfaState Tok
+  allowed : Qwen3FsmState DfaState Tok → List Tok
+  thinkOpenTok : Tok
+  thinkCloseTok : Tok
+  hNativeExit : ∀ s, s.phase = Qwen3Phase.Thinking →
+      (step s thinkCloseTok).phase ≠ Qwen3Phase.Thinking
+  hBudgetCutoff : ∀ s t, s.phase = Qwen3Phase.Thinking →
+      t ≠ thinkCloseTok →
+      s.thinkTokens + 1 ≥ s.maxThinkTokens →
+      (step s t).phase = Qwen3Phase.InjectingTokens
+
+def Qwen3GrammarSpec.toDFA {DfaState Tok : Type} (G : Qwen3GrammarSpec DfaState Tok) :
+    GrammarDFA (Qwen3FsmState DfaState Tok) Tok :=
+  ⟨G.step, G.allowed⟩
+
+/-- **Theorem T6b-1 (Qwen3 Native Single-Token `</think>` CRANE `F + D` Observational Equivalence):**
+    For any `Qwen3GrammarSpec` supporting native single-token `</think>` transitions and
+    `FreeAfterThink` thinking-budget cutoffs:
+      1. Immediate-Prefill `F` and Fused `F + D` speculative verification are observationally
+         equivalent to stepwise masked decoding on `G.toDFA`;
+      2. Emitting `G.thinkCloseTok` in `Thinking` deterministically exits `Thinking` in one step;
+      3. Reaching `maxThinkTokens` without `G.thinkCloseTok` deterministically enters `InjectingTokens`. -/
+theorem qwen3_native_think_fd_obs_equiv {DfaState Tok : Type}
+    (G : Qwen3GrammarSpec DfaState Tok)
+    (oracle : Qwen3FsmState DfaState Tok → List Tok → Tok)
+    (st : DecodeState (Qwen3FsmState DfaState Tok) Tok)
+    {F D_acc : List Tok} {sL sAcc : Qwen3FsmState DfaState Tok}
+    (hF : ForcedChain G.toDFA st.gstate F sL)
+    (hAcc : AcceptedDraftPrefix G.toDFA oracle sL (st.emitted ++ F) D_acc sAcc) :
+    immediatePrefillStep G.toDFA oracle st F sL =
+      stepwiseRun G.toDFA oracle (F.length + 1) st ∧
+    fusedFDStepNonTerminal G.toDFA oracle st F D_acc sAcc =
+      stepwiseRun G.toDFA oracle (F.length + D_acc.length + 1) st ∧
+    (∀ s, s.phase = Qwen3Phase.Thinking → (G.step s G.thinkCloseTok).phase ≠ Qwen3Phase.Thinking) ∧
+    (∀ s t, s.phase = Qwen3Phase.Thinking → t ≠ G.thinkCloseTok →
+      s.thinkTokens + 1 ≥ s.maxThinkTokens → (G.step s t).phase = Qwen3Phase.InjectingTokens) := by
+  exact ⟨immediate_prefill_obs_equiv G.toDFA oracle st hF,
+         fused_fd_obs_equiv G.toDFA oracle st hF hAcc,
+         G.hNativeExit,
+         G.hBudgetCutoff⟩
+
+theorem stepwiseRun_prefix_shift {State Tok : Type} (A : GrammarDFA State Tok)
+    (oracle : State → List Tok → Tok) (pref : List Tok) (n : Nat)
+    (pos : Nat) (lc1 lc2 : Tok) (g : State) (em : List Tok) :
+    let stA := stepwiseRun A oracle n { pos := pos, lastCommitted := lc1, gstate := g, emitted := pref ++ em }
+    let stB := stepwiseRun A (fun s e => oracle s (pref ++ e)) n { pos := pos, lastCommitted := lc2, gstate := g, emitted := em }
+    stA.emitted = pref ++ stB.emitted ∧ stA.gstate = stB.gstate ∧ stA.pos = stB.pos := by
+  induction n generalizing pos lc1 lc2 g em with
+  | zero =>
+      exact ⟨rfl, rfl, rfl⟩
+  | succ k ih =>
+      simp only [stepwiseRun, stepwiseStep]
+      let tok := match A.allowed g with | [t] => t | _ => oracle g (pref ++ em)
+      have hAppend : (pref ++ em) ++ [tok] = pref ++ (em ++ [tok]) := by
+        simp [List.append_assoc]
+      change
+        let stA := stepwiseRun A oracle k { pos := pos + 1, lastCommitted := tok, gstate := A.step g tok, emitted := (pref ++ em) ++ [tok] }
+        let stB := stepwiseRun A (fun s e => oracle s (pref ++ e)) k { pos := pos + 1, lastCommitted := tok, gstate := A.step g tok, emitted := em ++ [tok] }
+        stA.emitted = pref ++ stB.emitted ∧ stA.gstate = stB.gstate ∧ stA.pos = stB.pos
+      rw [hAppend]
+      exact ih (pos + 1) tok tok (A.step g tok) (em ++ [tok])
+
+/-- **Theorem T6b-2 (`enable_thinking: false` Empty-Think Prefill Equivalence):**
+    Prefilling the empty thinking sequence `P` (e.g., `<think>\n\n</think>\n\n`) directly into
+    the prompt and running `n` post-think decode steps from `sPost` under the prefix-shifted
+    oracle `fun s em => oracle s (st0.emitted ++ P ++ em)` produces the EXACT same post-think
+    token sequence, final DFA state, and KV cursor position as running `P.length + n` steps
+    from `st0` through a `ForcedChain A st0.gstate P sPost` (`max_think_tokens = 0`) and
+    stripping the forced prefix `st0.emitted ++ P`. -/
+theorem qwen3_disable_thinking_prefix_equiv {State Tok : Type}
+    (A : GrammarDFA State Tok) (oracle : State → List Tok → Tok)
+    (st0 : DecodeState State Tok) {P : List Tok} {sPost : State}
+    (hP : ForcedChain A st0.gstate P sPost) (lcPost : Tok) (n : Nat) :
+    let stForce := stepwiseRun A oracle (P.length + n) st0
+    let stPref  := stepwiseRun A (fun s em => oracle s ((st0.emitted ++ P) ++ em)) n
+      { pos := st0.pos + P.length, lastCommitted := lcPost, gstate := sPost, emitted := [] }
+    stForce.emitted = st0.emitted ++ P ++ stPref.emitted ∧
+    stForce.gstate = stPref.gstate ∧
+    stForce.pos = stPref.pos := by
+  dsimp only []
+  rw [stepwiseRun_add]
+  have hAfterP := stepwiseRun_forced_chain A oracle hP st0.pos st0.lastCommitted st0.emitted
+  dsimp only at hAfterP
+  have hEqMid : stepwiseRun A oracle P.length st0 =
+      { pos := st0.pos + P.length,
+        lastCommitted := (stepwiseRun A oracle P.length st0).lastCommitted,
+        gstate := sPost,
+        emitted := (st0.emitted ++ P) ++ [] } := by
+    cases hst : stepwiseRun A oracle P.length st0
+    rw [hst] at hAfterP
+    simp only [DecodeState.mk.injEq, List.append_nil]
+    exact ⟨hAfterP.1, trivial, hAfterP.2.1, hAfterP.2.2.1⟩
+  rw [hEqMid]
+  have hSh := stepwiseRun_prefix_shift A oracle (st0.emitted ++ P) n
+    (st0.pos + P.length) (stepwiseRun A oracle P.length st0).lastCommitted lcPost sPost []
+  simpa [List.append_assoc] using hSh
+
+/-- Exact linear-time token-list splitter at the first occurrence of `delim`. -/
+def splitBeforeFirst {Tok : Type} [DecidableEq Tok] (delim : Tok) :
+    List Tok → List Tok × Option (List Tok)
+  | [] => ([], none)
+  | x :: xs =>
+      if x = delim then
+        ([], some xs)
+      else
+        let res := splitBeforeFirst delim xs
+        (x :: res.1, res.2)
+
+/-- Exact Qwen3 token-level `<think> ... </think> ...` partition into `(reasoning, content)`. -/
+def splitThinkStream {Tok : Type} [DecidableEq Tok] (openTok closeTok : Tok) (xs : List Tok) :
+    List Tok × List Tok :=
+  match splitBeforeFirst closeTok xs with
+  | (_, none) =>
+      match xs with
+      | t :: rest => if t = openTok then (rest, []) else ([], xs)
+      | [] => ([], [])
+  | (pre, some post) =>
+      match pre with
+      | t :: rest => if t = openTok then (rest, post) else (pre, post)
+      | [] => ([], post)
+
+theorem splitBeforeFirst_append_delim {Tok : Type} [DecidableEq Tok]
+    (delim : Tok) (r c : List Tok) (hNotIn : delim ∉ r) :
+    splitBeforeFirst delim (r ++ delim :: c) = (r, some c) := by
+  induction r with
+  | nil =>
+      simp [splitBeforeFirst]
+  | cons x xs ih =>
+      have hxNe : x ≠ delim := by
+        intro hEq
+        subst hEq
+        exact hNotIn (List.Mem.head xs)
+      have hTailNotIn : delim ∉ xs := fun hMem => hNotIn (List.Mem.tail x hMem)
+      simp [splitBeforeFirst, hxNe, ih hTailNotIn]
+
+theorem splitBeforeFirst_not_mem {Tok : Type} [DecidableEq Tok]
+    (delim : Tok) (xs : List Tok) (hNotIn : delim ∉ xs) :
+    splitBeforeFirst delim xs = (xs, none) := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+      have hxNe : x ≠ delim := by
+        intro hEq
+        subst hEq
+        exact hNotIn (List.Mem.head rest)
+      have hTailNotIn : delim ∉ rest := fun hMem => hNotIn (List.Mem.tail x hMem)
+      simp [splitBeforeFirst, hxNe, ih hTailNotIn]
+
+/-- **Theorem T6b-3 (Lossless Qwen3 `reasoning_content` / `content` Partition Bijection):**
+    For distinct `<think>` (`openTok`) and `</think>` (`closeTok`) delimiters:
+      1. Every closed thinking output `openTok :: r ++ closeTok :: c` with `closeTok ∉ r`
+         splits into `(r, c)` and reconstructs losslessly to the exact input stream;
+      2. Every non-thinking output `c` (no `closeTok`, not starting with `openTok`) splits
+         identically to `([], c)`;
+      3. Every mid-thought truncated output `openTok :: r` (`closeTok ∉ r`) classifies all
+         tokens into reasoning `(r, [])` with empty `content`. -/
+theorem qwen3_think_partition_bijection {Tok : Type} [DecidableEq Tok]
+    (openTok closeTok : Tok) (hNe : openTok ≠ closeTok) :
+    (∀ r c : List Tok, closeTok ∉ r →
+      let p := splitThinkStream openTok closeTok (openTok :: r ++ closeTok :: c)
+      p = (r, c) ∧ openTok :: p.1 ++ closeTok :: p.2 = openTok :: r ++ closeTok :: c) ∧
+    (∀ c : List Tok, closeTok ∉ c → c.head? ≠ some openTok →
+      splitThinkStream openTok closeTok c = ([], c)) ∧
+    (∀ r : List Tok, closeTok ∉ r →
+      splitThinkStream openTok closeTok (openTok :: r) = (r, [])) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro r c hNotIn
+    have hNotInOpen : closeTok ∉ (openTok :: r) := by
+      intro hMem
+      cases hMem with
+      | head => exact hNe rfl
+      | tail _ hR => exact hNotIn hR
+    have hSp : splitBeforeFirst closeTok ((openTok :: r) ++ closeTok :: c) = (openTok :: r, some c) :=
+      splitBeforeFirst_append_delim closeTok (openTok :: r) c hNotInOpen
+    have hEq : splitThinkStream openTok closeTok (openTok :: r ++ closeTok :: c) = (r, c) := by
+      change (match splitBeforeFirst closeTok ((openTok :: r) ++ closeTok :: c) with
+        | (_, none) => _
+        | (pre, some post) =>
+            match pre with
+            | t :: rest => if t = openTok then (rest, post) else (pre, post)
+            | [] => ([], post)) = (r, c)
+      rw [hSp]
+      simp
+    exact ⟨hEq, by rw [hEq]⟩
+  · intro c hNotIn hHead
+    have hSp : splitBeforeFirst closeTok c = (c, none) := splitBeforeFirst_not_mem closeTok c hNotIn
+    unfold splitThinkStream
+    rw [hSp]
+    cases c with
+    | nil => rfl
+    | cons x rest =>
+        have hxNe : x ≠ openTok := by
+          intro hEq
+          subst hEq
+          exact hHead rfl
+        simp [hxNe]
+  · intro r hNotIn
+    have hNotInOpen : closeTok ∉ (openTok :: r) := by
+      intro hMem
+      cases hMem with
+      | head => exact hNe rfl
+      | tail _ hR => exact hNotIn hR
+    have hSp : splitBeforeFirst closeTok (openTok :: r) = (openTok :: r, none) :=
+      splitBeforeFirst_not_mem closeTok (openTok :: r) hNotInOpen
+    unfold splitThinkStream
+    rw [hSp]
+    simp
+
 end SpecGrammarLUT
 
 -- Exact axiom audit (MUST contain ONLY standard Lean core axioms: propext, Quot.sound, Classical.choice;
@@ -1127,3 +1369,6 @@ end SpecGrammarLUT
 #print axioms SpecGrammarLUT.tool_phase_fd_obs_equiv
 #print axioms SpecGrammarLUT.tool_phase_lk_multistep_exact
 #print axioms SpecGrammarLUT.tool_phase_max_calls_invariant
+#print axioms SpecGrammarLUT.qwen3_native_think_fd_obs_equiv
+#print axioms SpecGrammarLUT.qwen3_disable_thinking_prefix_equiv
+#print axioms SpecGrammarLUT.qwen3_think_partition_bijection

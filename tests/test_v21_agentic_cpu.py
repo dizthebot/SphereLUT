@@ -542,7 +542,7 @@ def test_lean_t5_proofs_and_5_negative_controls() -> None:
         ), f"Missing #print axioms for {thm}"
 
     neg_files = sorted((REPO_ROOT / "lean" / "neg").glob("neg_*.lean"))
-    assert len(neg_files) == 5, f"Expected 5 negative controls, found {[p.name for p in neg_files]}"
+    assert len(neg_files) >= 5, f"Expected >= 5 negative controls, found {[p.name for p in neg_files]}"
     for neg_path in neg_files:
         neg = subprocess.run(
             ["lean", "-D", "warningAsError=true", "-D", "warn.sorry=true", str(neg_path)],

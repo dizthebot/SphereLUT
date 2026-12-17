@@ -2095,10 +2095,13 @@ __global__ void apply_signs_fwht_only_kernel(
 // 6. RoPE + FP16 KV Cache Write + Split-S FlashDecoding GQA Attention
 // ============================================================================
 
-// Single-token RoPE on Q & K + write FP16 K/V cache at *d_pos (CUDA-Graph safe!)
-// Grid: (num_q_heads + num_kv_heads), Block: head_dim / 2 (64)
+// Single-token optional QK-RMSNorm + RoPE on Q & K + write FP16 K/V cache at *d_pos (CUDA-Graph safe!)
+// Grid: (num_q_heads + num_kv_heads), Block: head_dim / 2 (32 for d=64, 64 for d=128)
 __global__ void rope_write_kv_fp16_single_kernel(
-    float* __restrict__ qkv,             // [q_dim + 2*kv_dim] (in-place RoPE on Q!)
+    float* __restrict__ qkv,             // [q_dim + 2*kv_dim] (in-place QK-norm + RoPE on Q!)
+    const float* __restrict__ q_norm,    // [head_dim] or nullptr (Qwen3 QK-RMSNorm)
+    const float* __restrict__ k_norm,    // [head_dim] or nullptr (Qwen3 QK-RMSNorm)
+    float rms_eps,
     const float* __restrict__ rope_cos,  // [max_ctx, half_d]
     const float* __restrict__ rope_sin,  // [max_ctx, half_d]
     unsigned short* __restrict__ k_cache,// [H_kv, max_ctx, head_dim]
@@ -2112,7 +2115,7 @@ __global__ void rope_write_kv_fp16_single_kernel(
     int h = blockIdx.x;
     int i = threadIdx.x;
     int half_d = head_dim >> 1;
-    if (i >= half_d) return;
+    __shared__ float s_warp[4];
 
     int pos = *d_pos;
     float c = rope_cos[(unsigned long long)pos * (unsigned long long)half_d + (unsigned long long)i];
@@ -2122,6 +2125,18 @@ __global__ void rope_write_kv_fp16_single_kernel(
         float* qh = qkv + h * head_dim;
         float x0 = qh[i];
         float x1 = qh[i + half_d];
+        if (q_norm != nullptr) {
+            float ss = x0 * x0 + x1 * x1;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((i & 31) == 0) s_warp[i >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + ((half_d > 32) ? s_warp[1] : 0.0f);
+            float inv_rms = rsqrtf(total_ss / (float)head_dim + rms_eps);
+            x0 = x0 * inv_rms * q_norm[i];
+            x1 = x1 * inv_rms * q_norm[i + half_d];
+        }
         qh[i]          = x0 * c - x1 * s;
         qh[i + half_d] = x1 * c + x0 * s;
     } else {
@@ -2133,6 +2148,18 @@ __global__ void rope_write_kv_fp16_single_kernel(
         const float* vs = qkv + q_dim + kv_dim + kh * head_dim;
         float x0 = ks[i];
         float x1 = ks[i + half_d];
+        if (k_norm != nullptr) {
+            float ss = x0 * x0 + x1 * x1;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((i & 31) == 0) s_warp[i >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + ((half_d > 32) ? s_warp[1] : 0.0f);
+            float inv_rms = rsqrtf(total_ss / (float)head_dim + rms_eps);
+            x0 = x0 * inv_rms * k_norm[i];
+            x1 = x1 * inv_rms * k_norm[i + half_d];
+        }
         float r0 = x0 * c - x1 * s;
         float r1 = x1 * c + x0 * s;
         unsigned long long dst_off = ((unsigned long long)kh * (unsigned long long)max_ctx + (unsigned long long)pos) * (unsigned long long)head_dim;
@@ -2143,10 +2170,13 @@ __global__ void rope_write_kv_fp16_single_kernel(
     }
 }
 
-// Batched prefill RoPE + FP16 KV write for n_tok tokens starting at pos0
-// Grid: (num_q_heads + num_kv_heads, n_tok), Block: head_dim / 2 (64)
+// Batched prefill optional QK-RMSNorm + RoPE + FP16 KV write for n_tok tokens starting at pos0
+// Grid: (num_q_heads + num_kv_heads, n_tok), Block: head_dim / 2 (32 or 64)
 __global__ void rope_write_kv_fp16_batch_kernel(
     float* __restrict__ qkv,             // [n_tok, q_dim + 2*kv_dim]
+    const float* __restrict__ q_norm,    // [head_dim] or nullptr (Qwen3 QK-RMSNorm)
+    const float* __restrict__ k_norm,    // [head_dim] or nullptr (Qwen3 QK-RMSNorm)
+    float rms_eps,
     const float* __restrict__ rope_cos,
     const float* __restrict__ rope_sin,
     unsigned short* __restrict__ k_cache,// [H_kv, max_ctx, head_dim]
@@ -2162,7 +2192,8 @@ __global__ void rope_write_kv_fp16_batch_kernel(
     int tok = blockIdx.y;
     int i = threadIdx.x;
     int half_d = head_dim >> 1;
-    if (tok >= n_tok || i >= half_d) return;
+    if (tok >= n_tok) return;
+    __shared__ float s_warp[4];
 
     int pos = (*d_pos0) + tok;
     float c = rope_cos[(unsigned long long)pos * (unsigned long long)half_d + (unsigned long long)i];
@@ -2175,6 +2206,18 @@ __global__ void rope_write_kv_fp16_batch_kernel(
         float* qh = qkv_t + h * head_dim;
         float x0 = qh[i];
         float x1 = qh[i + half_d];
+        if (q_norm != nullptr) {
+            float ss = x0 * x0 + x1 * x1;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((i & 31) == 0) s_warp[i >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + ((half_d > 32) ? s_warp[1] : 0.0f);
+            float inv_rms = rsqrtf(total_ss / (float)head_dim + rms_eps);
+            x0 = x0 * inv_rms * q_norm[i];
+            x1 = x1 * inv_rms * q_norm[i + half_d];
+        }
         qh[i]          = x0 * c - x1 * s;
         qh[i + half_d] = x1 * c + x0 * s;
     } else {
@@ -2184,6 +2227,18 @@ __global__ void rope_write_kv_fp16_batch_kernel(
         const float* vs = qkv_t + q_dim + kv_dim + kh * head_dim;
         float x0 = ks[i];
         float x1 = ks[i + half_d];
+        if (k_norm != nullptr) {
+            float ss = x0 * x0 + x1 * x1;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((i & 31) == 0) s_warp[i >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + ((half_d > 32) ? s_warp[1] : 0.0f);
+            float inv_rms = rsqrtf(total_ss / (float)head_dim + rms_eps);
+            x0 = x0 * inv_rms * k_norm[i];
+            x1 = x1 * inv_rms * k_norm[i + half_d];
+        }
         float r0 = x0 * c - x1 * s;
         float r1 = x1 * c + x0 * s;
         unsigned long long dst_off = ((unsigned long long)kh * (unsigned long long)max_ctx + (unsigned long long)pos) * (unsigned long long)head_dim;
@@ -2713,11 +2768,14 @@ __device__ void encode_ms8d_128_cta(
     __syncthreads();
 }
 
-// Single-token RoPE + kvhist20 online encode & write (CUDA-Graph safe via *d_pos!)
+// Single-token optional QK-RMSNorm + RoPE + kvhist20 online encode & write (CUDA-Graph safe via *d_pos!)
 // Grid: (num_q_heads + num_kv_heads), Block: 128
 __global__ void rope_write_kvhist20_single_kernel(
     float* __restrict__ qkv,              // [q_dim + 2*kv_dim]
     const float* __restrict__ k_bias,     // [kv_dim] or nullptr
+    const float* __restrict__ q_norm,     // [128] or nullptr (Qwen3 QK-RMSNorm)
+    const float* __restrict__ k_norm,     // [128] or nullptr (Qwen3 QK-RMSNorm)
+    float rms_eps,
     const float* __restrict__ rope_cos,
     const float* __restrict__ rope_sin,
     const float* __restrict__ kv_cb,      // [128, 8]
@@ -2737,12 +2795,34 @@ __global__ void rope_write_kvhist20_single_kernel(
     int h = blockIdx.x;
     int tid = threadIdx.x;  // 0..127
     int pos = *d_pos;
+    __shared__ float s_vec[128];
+    __shared__ float s_norm_tmp[128];
+    __shared__ float s_warp[4];
 
     if (h < num_q_heads) {
-        if (tid < 64) {
+        float* qh = qkv + h * 128;
+        if (q_norm != nullptr) {
+            float xv = qh[tid];
+            float ss = xv * xv;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((tid & 31) == 0) s_warp[tid >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3];
+            float inv_rms = rsqrtf(total_ss * (1.0f / 128.0f) + rms_eps);
+            s_norm_tmp[tid] = xv * inv_rms * q_norm[tid];
+            __syncthreads();
+            if (tid < 64) {
+                float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+                float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+                float x0 = s_norm_tmp[tid], x1 = s_norm_tmp[tid + 64];
+                qh[tid]      = x0 * c - x1 * s;
+                qh[tid + 64] = x1 * c + x0 * s;
+            }
+        } else if (tid < 64) {
             float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
             float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
-            float* qh = qkv + h * 128;
             float x0 = qh[tid], x1 = qh[tid + 64];
             qh[tid]      = x0 * c - x1 * s;
             qh[tid + 64] = x1 * c + x0 * s;
@@ -2757,8 +2837,27 @@ __global__ void rope_write_kvhist20_single_kernel(
     const float* ks = qkv + q_dim + kh * 128;
     const float* vs = qkv + q_dim + kv_dim + kh * 128;
 
-    __shared__ float s_vec[128];
-    if (tid < 64) {
+    if (k_norm != nullptr) {
+        float xv = ks[tid];
+        float ss = xv * xv;
+        for (int off = 16; off > 0; off >>= 1) {
+            ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+        }
+        if ((tid & 31) == 0) s_warp[tid >> 5] = ss;
+        __syncthreads();
+        float total_ss = s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3];
+        float inv_rms = rsqrtf(total_ss * (1.0f / 128.0f) + rms_eps);
+        s_norm_tmp[tid] = xv * inv_rms * k_norm[tid];
+        __syncthreads();
+        if (tid < 64) {
+            float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+            float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+            float x0 = s_norm_tmp[tid];
+            float x1 = s_norm_tmp[tid + 64];
+            s_vec[tid]      = x0 * c - x1 * s;
+            s_vec[tid + 64] = x1 * c + x0 * s;
+        }
+    } else if (tid < 64) {
         float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
         float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
         float kb0 = (k_bias != nullptr) ? k_bias[kh * 128 + tid] : 0.0f;
@@ -2785,11 +2884,14 @@ __global__ void rope_write_kvhist20_single_kernel(
     }
 }
 
-// Batched prefill RoPE + kvhist20 online encode & write for n_tok tokens starting at pos0
+// Batched prefill optional QK-RMSNorm + RoPE + kvhist20 online encode & write for n_tok tokens starting at pos0
 // Grid: (num_q_heads + num_kv_heads, n_tok), Block: 128
 __global__ void rope_write_kvhist20_batch_kernel(
     float* __restrict__ qkv,              // [n_tok, q_dim + 2*kv_dim]
     const float* __restrict__ k_bias,     // [kv_dim] or nullptr
+    const float* __restrict__ q_norm,     // [128] or nullptr (Qwen3 QK-RMSNorm)
+    const float* __restrict__ k_norm,     // [128] or nullptr (Qwen3 QK-RMSNorm)
+    float rms_eps,
     const float* __restrict__ rope_cos,
     const float* __restrict__ rope_sin,
     const float* __restrict__ kv_cb,      // [128, 8]
@@ -2812,16 +2914,38 @@ __global__ void rope_write_kvhist20_batch_kernel(
     int tid = threadIdx.x;  // 0..127
     if (tok >= n_tok) return;
     int pos = (*d_pos0) + tok;
+    __shared__ float s_vec[128];
+    __shared__ float s_norm_tmp[128];
+    __shared__ float s_warp[4];
 
     int q_dim = num_q_heads * 128;
     int kv_dim = num_kv_heads * 128;
     float* qkv_t = qkv + (unsigned long long)tok * (unsigned long long)(q_dim + 2 * kv_dim);
 
     if (h < num_q_heads) {
-        if (tid < 64) {
+        float* qh = qkv_t + h * 128;
+        if (q_norm != nullptr) {
+            float xv = qh[tid];
+            float ss = xv * xv;
+            for (int off = 16; off > 0; off >>= 1) {
+                ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+            }
+            if ((tid & 31) == 0) s_warp[tid >> 5] = ss;
+            __syncthreads();
+            float total_ss = s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3];
+            float inv_rms = rsqrtf(total_ss * (1.0f / 128.0f) + rms_eps);
+            s_norm_tmp[tid] = xv * inv_rms * q_norm[tid];
+            __syncthreads();
+            if (tid < 64) {
+                float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+                float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+                float x0 = s_norm_tmp[tid], x1 = s_norm_tmp[tid + 64];
+                qh[tid]      = x0 * c - x1 * s;
+                qh[tid + 64] = x1 * c + x0 * s;
+            }
+        } else if (tid < 64) {
             float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
             float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
-            float* qh = qkv_t + h * 128;
             float x0 = qh[tid], x1 = qh[tid + 64];
             qh[tid]      = x0 * c - x1 * s;
             qh[tid + 64] = x1 * c + x0 * s;
@@ -2834,8 +2958,27 @@ __global__ void rope_write_kvhist20_batch_kernel(
     const float* ks = qkv_t + q_dim + kh * 128;
     const float* vs = qkv_t + q_dim + kv_dim + kh * 128;
 
-    __shared__ float s_vec[128];
-    if (tid < 64) {
+    if (k_norm != nullptr) {
+        float xv = ks[tid];
+        float ss = xv * xv;
+        for (int off = 16; off > 0; off >>= 1) {
+            ss += __shfl_down_sync(0xFFFFFFFFu, ss, off);
+        }
+        if ((tid & 31) == 0) s_warp[tid >> 5] = ss;
+        __syncthreads();
+        float total_ss = s_warp[0] + s_warp[1] + s_warp[2] + s_warp[3];
+        float inv_rms = rsqrtf(total_ss * (1.0f / 128.0f) + rms_eps);
+        s_norm_tmp[tid] = xv * inv_rms * k_norm[tid];
+        __syncthreads();
+        if (tid < 64) {
+            float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+            float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
+            float x0 = s_norm_tmp[tid];
+            float x1 = s_norm_tmp[tid + 64];
+            s_vec[tid]      = x0 * c - x1 * s;
+            s_vec[tid + 64] = x1 * c + x0 * s;
+        }
+    } else if (tid < 64) {
         float c = rope_cos[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
         float s = rope_sin[(unsigned long long)pos * 64ULL + (unsigned long long)tid];
         float kb0 = (k_bias != nullptr) ? k_bias[kh * 128 + tid] : 0.0f;

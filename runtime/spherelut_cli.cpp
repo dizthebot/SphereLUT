@@ -200,6 +200,7 @@ void print_usage(const char* prog) {
         << "  --draft-model <file.slm>    Optional separate draft .slm (SpeculativePairEngine)\n"
         << "  --json-schema <json|@file>  JSON-Schema constrained decoding (Byte-DFA + Canonical BPE)\n"
         << "  --regex <pattern>           Regular-expression constrained decoding\n"
+        << "  --thinking auto|on|off      Qwen3 thinking mode (default: auto; ON free chat, OFF tools/JSON)\n"
         << "  --crane                     Enable CRANE <think>...</think> phased reasoning\n"
         << "  --max-think-tokens <N>      Deterministic Jump-Forward </think> cutoff (default: 256)\n"
         << "  --no-jump-forward           Disable |M(s)|==1 Jump-Forward (parity/ablation)\n"
@@ -256,6 +257,8 @@ int main(int argc, char** argv) {
         std::string batch_prompts_path;
         bool crane_mode = false;
         int max_think_tokens = 256;
+        bool explicit_max_think_tokens = false;
+        slm::ThinkingMode thinking_mode = slm::ThinkingMode::Auto;
         bool grammar_check = false;
         bool verify_gemm_parity = false;
 
@@ -337,8 +340,18 @@ int main(int argc, char** argv) {
             else if (arg == "--draft-model") draft_model_path = need_val("--draft-model");
             else if (arg == "--json-schema") json_schema_arg = read_text_file_or_inline(need_val("--json-schema"));
             else if (arg == "--regex") regex_arg = need_val("--regex");
+            else if (arg == "--thinking") {
+                std::string tv = need_val("--thinking");
+                if (tv == "auto") thinking_mode = slm::ThinkingMode::Auto;
+                else if (tv == "on") thinking_mode = slm::ThinkingMode::On;
+                else if (tv == "off") thinking_mode = slm::ThinkingMode::Off;
+                else throw std::runtime_error("Unsupported --thinking mode: " + tv + " (expected auto, on, or off)");
+            }
             else if (arg == "--crane") crane_mode = true;
-            else if (arg == "--max-think-tokens") max_think_tokens = std::stoi(need_val("--max-think-tokens"));
+            else if (arg == "--max-think-tokens") {
+                max_think_tokens = std::stoi(need_val("--max-think-tokens"));
+                explicit_max_think_tokens = true;
+            }
             else if (arg == "--no-jump-forward") spec_cfg.enable_jump_forward = false;
             else if (arg == "--no-sparse-lm-head") spec_cfg.enable_sparse_lm_head = false;
             else if (arg == "--force-immediate-prefill") spec_cfg.force_immediate_prefill = true;
@@ -441,6 +454,10 @@ int main(int argc, char** argv) {
                 slm::CompiledGrammar::MaskQuery wmq;
                 g.query_allowed(ws, wmq, false);
                 if (wmq.unconstrained) {
+                    if (ws.phase == slm::CranePhase::FreeAfterThink && step >= 6 && g.eos_id() >= 0) {
+                        walk_ok = true;
+                        break;
+                    }
                     int32_t pick = (step % 2 == 0) ? 9520 : 220;  // "step", " "
                     if (pick >= tok.vocab_size()) pick = 16;
                     walk_ids.push_back(pick);
@@ -477,9 +494,9 @@ int main(int argc, char** argv) {
             std::string json_text = tok.decode(json_ids, true);
             auto re_enc = tok.encode(json_text, false);
             bool canonical_exact = (re_enc == json_ids);
-            bool dfa_valid = g.dfa_accepts(json_text);
+            bool dfa_valid = (g.num_dfa_states() > 0) ? g.dfa_accepts(json_text) : walk_ok;
 
-            bool prompt_accepted = has_prompt_text ? g.dfa_accepts(prompt_text) : true;
+            bool prompt_accepted = (has_prompt_text && g.num_dfa_states() > 0) ? g.dfa_accepts(prompt_text) : true;
             std::cout << std::fixed << std::setprecision(3)
                       << "{\"status\":\"ok\",\"dfa_states\":" << g.num_dfa_states()
                       << ",\"compile_ms\":" << compile_ms
@@ -526,9 +543,9 @@ int main(int argc, char** argv) {
         const auto& hdr = slm_file.header();
 
         // Optional BPE tokenizer load for --prompt, --chat, --serve, --json-schema, --regex, --batch-prompts
-        const bool has_grammar_cli = !json_schema_arg.empty() || !regex_arg.empty();
-        const bool need_tokenizer = has_prompt_text || chat_repl || serve_mode || has_grammar_cli
-                                 || !batch_prompts_path.empty() || !tokenizer_path.empty();
+        const bool has_structured_grammar_cli = !json_schema_arg.empty() || !regex_arg.empty();
+        const bool need_tokenizer = has_prompt_text || chat_repl || serve_mode || has_structured_grammar_cli
+                                 || crane_mode || !batch_prompts_path.empty() || !tokenizer_path.empty();
         slm::BpeTokenizer tokenizer;
         if (need_tokenizer) {
             std::filesystem::path tp = tokenizer_path.empty()
@@ -536,7 +553,7 @@ int main(int argc, char** argv) {
                 : std::filesystem::path(tokenizer_path);
             if (tp.empty()) {
                 throw std::runtime_error(
-                    "Could not locate tokenizer.json next to --model. Download Qwen2.5 tokenizer.json and pass --tokenizer <path>");
+                    "Could not locate tokenizer.json next to --model. Download Qwen2.5/Qwen3 tokenizer.json and pass --tokenizer <path>");
             }
             tokenizer.load(tp);
 #ifdef _WIN32
@@ -544,13 +561,29 @@ int main(int argc, char** argv) {
 #endif
         }
 
+        const bool is_qwen3 = slm_file.is_qwen3()
+            || (tokenizer.is_loaded() && tokenizer.has_native_think_tokens());
+
+        auto resolve_cli_thinking = [&](bool has_structured_constraint, bool req_crane) -> bool {
+            if (!is_qwen3) return false;
+            if (req_crane) return true;
+            if (thinking_mode == slm::ThinkingMode::On) return true;
+            if (thinking_mode == slm::ThinkingMode::Off) return false;
+            return !has_structured_constraint;
+        };
+
+        const bool cli_thinking_on = resolve_cli_thinking(has_structured_grammar_cli, crane_mode);
+        const bool cli_free_think_budget = !has_structured_grammar_cli
+            && (crane_mode || (is_qwen3 && cli_thinking_on && explicit_max_think_tokens));
+        const bool has_grammar_cli = has_structured_grammar_cli || cli_free_think_budget;
+
         // Compile CLI grammar BEFORE loading weights so invalid schemas fail fast!
         slm::CompiledGrammar cli_grammar;
         if (has_grammar_cli) {
             slm::GrammarConfig gcfg;
             gcfg.json_schema = json_schema_arg;
             gcfg.regex_pattern = regex_arg;
-            gcfg.crane = crane_mode;
+            gcfg.crane = has_structured_grammar_cli ? (crane_mode || cli_thinking_on) : true;
             gcfg.max_think_tokens = max_think_tokens;
             cli_grammar = slm::CompiledGrammar::compile(tokenizer, gcfg);
         }
@@ -577,10 +610,11 @@ int main(int argc, char** argv) {
             std::string formatted = prompt_text;
             if (chat_template) {
                 std::vector<slm::ChatMessage> msgs;
-                if (!system_prompt.empty()) msgs.push_back({"system", system_prompt});
-                else msgs.push_back({"system", "You are a helpful assistant."});
-                msgs.push_back({"user", prompt_text});
-                formatted = tokenizer.format_chatml(msgs, true);
+                if (!system_prompt.empty()) msgs.push_back({"system", system_prompt, {}, "", ""});
+                else msgs.push_back({"system", "You are a helpful assistant.", {}, "", ""});
+                msgs.push_back({"user", prompt_text, {}, "", ""});
+                slm::ChatTemplateOptions ct_opts{is_qwen3, cli_thinking_on};
+                formatted = tokenizer.format_chatml(msgs, true, ct_opts);
             }
             prompt_ids = tokenizer.encode(formatted, true);
             if (prompt_ids.empty()) prompt_ids.push_back(151644 % static_cast<int>(hdr.vocab_size));
@@ -716,8 +750,27 @@ int main(int argc, char** argv) {
                     rgcfg.regex_pattern = rx->str_val;
                     has_rg = true;
                 }
-                if (const auto* cr = jrow.find("crane"); cr && cr->kind == slm::JsonValue::Kind::Bool) rgcfg.crane = cr->bool_val;
-                if (const auto* mt = jrow.find("max_think_tokens"); mt && mt->kind == slm::JsonValue::Kind::Number) rgcfg.max_think_tokens = static_cast<int32_t>(mt->num_val);
+                if (const auto* cr = jrow.find("crane"); cr && cr->kind == slm::JsonValue::Kind::Bool) {
+                    rgcfg.crane = cr->bool_val;
+                    if (rgcfg.crane) has_rg = true;
+                }
+                if (const auto* mt = jrow.find("max_think_tokens"); mt && mt->kind == slm::JsonValue::Kind::Number) {
+                    rgcfg.max_think_tokens = static_cast<int32_t>(mt->num_val);
+                }
+                bool row_thinking = resolve_cli_thinking(
+                    !rgcfg.json_schema.empty() || !rgcfg.regex_pattern.empty(), rgcfg.crane);
+                if (const auto* et = jrow.find("enable_thinking"); et && et->kind == slm::JsonValue::Kind::Bool) {
+                    row_thinking = et->bool_val;
+                }
+                if (is_qwen3 && row_thinking && (!rgcfg.json_schema.empty() || !rgcfg.regex_pattern.empty())) {
+                    rgcfg.crane = true;
+                    has_rg = true;
+                } else if (is_qwen3 && row_thinking && jrow.find("max_think_tokens") != nullptr) {
+                    rgcfg.crane = true;
+                    has_rg = true;
+                } else if (is_qwen3 && !row_thinking) {
+                    rgcfg.crane = false;
+                }
                 if (has_rg) {
                     row_g = slm::CompiledGrammar::compile(tokenizer, rgcfg);
                     gptr = &row_g;
@@ -731,7 +784,9 @@ int main(int argc, char** argv) {
                     if (const auto* ct = jrow.find("chat_template"); ct && ct->kind == slm::JsonValue::Kind::Bool && ct->bool_val) {
                         std::string sys = "You are a helpful assistant.";
                         if (const auto* sv = jrow.find("system"); sv && sv->kind == slm::JsonValue::Kind::String) sys = sv->str_val;
-                        ptxt = tokenizer.format_chatml({{"system", sys}, {"user", ptxt}}, true);
+                        slm::ChatTemplateOptions ct_opts{is_qwen3, row_thinking};
+                        ptxt = tokenizer.format_chatml(
+                            {{"system", sys, {}, "", ""}, {"user", ptxt, {}, "", ""}}, true, ct_opts);
                     }
                     pids = tokenizer.encode(ptxt, true);
                 }
@@ -818,7 +873,8 @@ int main(int argc, char** argv) {
             ifs.read(reinterpret_cast<char*>(x_in.data()), static_cast<std::streamsize>(x_bytes));
 
             int out_dim = static_cast<int>(hdr.hidden_size);
-            if (layer0_proj == "k" || layer0_proj == "v") out_dim = static_cast<int>(hdr.num_kv_heads * hdr.head_dim);
+            if (layer0_proj == "q") out_dim = static_cast<int>(hdr.num_q_heads * hdr.head_dim);
+            else if (layer0_proj == "k" || layer0_proj == "v") out_dim = static_cast<int>(hdr.num_kv_heads * hdr.head_dim);
             else if (layer0_proj == "gate" || layer0_proj == "up") out_dim = static_cast<int>(hdr.intermediate_size);
 
             std::vector<float> y_out(out_dim, 0.0f);
@@ -959,6 +1015,10 @@ int main(int argc, char** argv) {
             scfg.enable_jump_forward = spec_cfg.enable_jump_forward;
             scfg.enable_sparse_lm_head = spec_cfg.enable_sparse_lm_head;
             scfg.enable_prefix_cache = serve_prefix_cache;
+            scfg.is_qwen3 = is_qwen3;
+            scfg.thinking_mode = thinking_mode;
+            scfg.default_max_think_tokens = max_think_tokens;
+            scfg.enforce_free_chat_think_budget = explicit_max_think_tokens || crane_mode;
             slm::run_openai_http_server(*engine, tokenizer, scfg);
             return 0;
         }
@@ -1002,8 +1062,9 @@ int main(int argc, char** argv) {
                 }
                 if (user_line.empty()) continue;
 
-                messages.push_back({"user", user_line, {}, ""});
-                std::string full_prompt = tokenizer.format_chatml(messages, true);
+                slm::ChatTemplateOptions chat_ct_opts{is_qwen3, cli_thinking_on};
+                messages.push_back({"user", user_line, {}, "", ""});
+                std::string full_prompt = tokenizer.format_chatml(messages, true, chat_ct_opts);
                 auto turn_prompt_ids = tokenizer.encode(full_prompt, true);
 
                 // Drop oldest (user, assistant) pairs while preserving system message if approaching max_context
@@ -1012,7 +1073,7 @@ int main(int argc, char** argv) {
                     if (messages.size() > 2 && messages[1].role == "assistant") {
                         messages.erase(messages.begin() + 1);
                     }
-                    full_prompt = tokenizer.format_chatml(messages, true);
+                    full_prompt = tokenizer.format_chatml(messages, true, chat_ct_opts);
                     turn_prompt_ids = tokenizer.encode(full_prompt, true);
                 }
                 if (static_cast<int>(turn_prompt_ids.size()) >= chat_max_ctx) {
@@ -1053,7 +1114,7 @@ int main(int argc, char** argv) {
                 }
                 std::cout << "\n" << std::flush;
 
-                messages.push_back({"assistant", res.decoded_text, {}, ""});
+                messages.push_back({"assistant", res.decoded_text, {}, "", ""});
 
                 int gen_n = res.stats.tokens_generated;
                 double g_tps = (gen_n > 1 && res.stats.decode_ms > 0.0)

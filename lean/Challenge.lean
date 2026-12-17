@@ -7,18 +7,19 @@ import SphereLUT
 convention (Pure `Init`-only Lean 4.36.0, `0` Mathlib):
 - Each definitional `example` shows by `rfl` or `Iff.rfl` how every core definition and predicate
   used by the main theorems unfolds into primitive Lean `Init` types (`Nat`, `Int`, `Bool`, `List`).
-- Each theorem `example` restates all 26 core paper theorems across `DualBentK4Proof` (6 theorems),
-  `RmsRescalingProof` (5 theorems), and `SpecGrammarProof` (15 theorems covering T1–T5b) with
-  their full un-abbreviated types.
+- Each theorem `example` restates all 32 core paper theorems across `DualBentK4Proof` (6 theorems),
+  `RmsRescalingProof` (5 theorems), `SpecGrammarProof` (18 theorems covering T1–T5b and T6b), and
+  `QkNormRotationProof` (3 theorems covering T6a) with their full un-abbreviated types.
 - Every `#guard_msgs` block pins the exact live axiom footprint of its audited theorem strictly
-  within standard Lean core axioms (`⊆ {propext, Classical.choice, Quot.sound}`; `10/26` strictly
-  `⊆ {propext, Quot.sound}`, `2/26` zero-axiom, `0` `sorryAx`, `0` `Lean.ofReduceBool`,
+  within standard Lean core axioms (`⊆ {propext, Classical.choice, Quot.sound}`; `14/32` strictly
+  `⊆ {propext, Quot.sound}`, `2/32` zero-axiom, `0` `sorryAx`, `0` `Lean.ofReduceBool`,
   `0` `Lean.trustCompiler`, `0` custom axioms).
 -/
 
 open DualBentK4
 open RmsRescaling
 open SpecGrammarLUT
+open QkNormRotation
 
 namespace SphereLUT.Challenge
 
@@ -169,9 +170,9 @@ example {State Tok : Type} (A : GrammarDFA State Tok)
         gstate := A.step sAcc tNext
         emitted := emAcc ++ [tNext] } := rfl
 
-example (f : Nat → Int) : sumRange f 0 = 0 := rfl
+example (f : Nat → Int) : SpecGrammarLUT.sumRange f 0 = 0 := rfl
 
-example (f : Nat → Int) (n : Nat) : sumRange f (n + 1) = sumRange f n + f n := rfl
+example (f : Nat → Int) (n : Nat) : SpecGrammarLUT.sumRange f (n + 1) = SpecGrammarLUT.sumRange f n + f n := rfl
 
 example (γ : Nat → Int) : sumSqNat γ 0 = 0 := rfl
 
@@ -180,7 +181,7 @@ example (γ : Nat → Int) (n : Nat) :
 
 example (γ : Nat → Int) (gram : Nat → Nat → Int) (n : Nat) :
     stageQuadForm γ gram n =
-      sumRange (fun i => sumRange (fun j => γ i * γ j * gram i j) n) n := rfl
+      SpecGrammarLUT.sumRange (fun i => SpecGrammarLUT.sumRange (fun j => γ i * γ j * gram i j) n) n := rfl
 
 example {Val : Type} (kv : KvCache Val) (pos0 : Nat) (vals : List Val) :
     kvWriteBatch kv pos0 vals =
@@ -225,6 +226,51 @@ example {DfaState Tok : Type} (G : AgentGrammarSpec DfaState Tok)
       match pick s with
       | none => s
       | some t => agentRollout G pick fuel (G.step s t) := rfl
+
+example {DfaState Tok : Type} (G : Qwen3GrammarSpec DfaState Tok) :
+    G.toDFA = ⟨G.step, G.allowed⟩ := rfl
+
+example {Tok : Type} [DecidableEq Tok] (delim : Tok) :
+    splitBeforeFirst delim [] = ([], none) := rfl
+
+example {Tok : Type} [DecidableEq Tok] (delim x : Tok) (xs : List Tok) :
+    splitBeforeFirst delim (x :: xs) =
+      if x = delim then ([], some xs)
+      else let res := splitBeforeFirst delim xs; (x :: res.1, res.2) := rfl
+
+example (n : Nat) (u v : Nat → Int) :
+    QkNormRotation.dot n u v = QkNormRotation.sumRange (fun i => u i * v i) n := rfl
+
+example (n : Nat) (v : Nat → Int) :
+    QkNormRotation.sqNorm n v = QkNormRotation.dot n v v := rfl
+
+example (n : Nat) (A : Nat → Nat → Int) (x : Nat → Int) :
+    QkNormRotation.matVec n A x = fun i => QkNormRotation.sumRange (fun j => A i j * x j) n := rfl
+
+example (k : Nat) (A B : Nat → Nat → Int) :
+    QkNormRotation.matMul k A B = fun i j => QkNormRotation.sumRange (fun t => A i t * B t j) k := rfl
+
+example (A : Nat → Nat → Int) :
+    QkNormRotation.matTranspose A = fun i j => A j i := rfl
+
+example (γ x : Nat → Int) :
+    QkNormRotation.diagScale γ x = fun i => γ i * x i := rfl
+
+example (h d : Nat) (v : Nat → Int) :
+    QkNormRotation.headSlice h d v = fun j => v (h * d + j) := rfl
+
+example (n : Nat) (s : Int) (R : Nat → Nat → Int) :
+    QkNormRotation.IsScaledOrtho n s R ↔
+      ∀ i j, i < n → j < n → QkNormRotation.sumRange (fun k => R k i * R k j) n = if i = j then s else 0 :=
+  Iff.rfl
+
+example (T : Nat) (α : Nat → Int) (V : Nat → Nat → Int) :
+    QkNormRotation.headAttnOut T α V = fun j => QkNormRotation.sumRange (fun t => α t * V t j) T := rfl
+
+example (numHeads d : Nat) (Wo : Nat → Nat → Nat → Int) (headOut : Nat → Nat → Int) :
+    QkNormRotation.multiHeadOutProj numHeads d Wo headOut =
+      fun i => QkNormRotation.sumRange (fun h => QkNormRotation.sumRange (fun j => Wo h i j * headOut h j) d) numHeads :=
+  rfl
 
 /-! ## Module 1 (`DualBentK4Proof`): 56-Byte Dual-Bent K(4) Algebra & Histogram P@V (6 Theorems) -/
 
@@ -450,6 +496,81 @@ example {DfaState Tok : Type}
     (agentRollout G pick fuel s).toolCallsEmitted ≤ (agentRollout G pick fuel s).maxToolCalls :=
   tool_phase_max_calls_invariant G pick hpick fuel s hinit
 
+/-! ### T6b: Qwen3 Native `</think>` CRANE, Empty-Prefix Equivalence & Partition Bijection (3 Theorems) -/
+
+example {DfaState Tok : Type}
+    (G : Qwen3GrammarSpec DfaState Tok)
+    (oracle : Qwen3FsmState DfaState Tok → List Tok → Tok)
+    (st : DecodeState (Qwen3FsmState DfaState Tok) Tok)
+    {F D_acc : List Tok} {sL sAcc : Qwen3FsmState DfaState Tok}
+    (hF : ForcedChain G.toDFA st.gstate F sL)
+    (hAcc : AcceptedDraftPrefix G.toDFA oracle sL (st.emitted ++ F) D_acc sAcc) :
+    immediatePrefillStep G.toDFA oracle st F sL =
+      stepwiseRun G.toDFA oracle (F.length + 1) st ∧
+    fusedFDStepNonTerminal G.toDFA oracle st F D_acc sAcc =
+      stepwiseRun G.toDFA oracle (F.length + D_acc.length + 1) st ∧
+    (∀ s, s.phase = Qwen3Phase.Thinking → (G.step s G.thinkCloseTok).phase ≠ Qwen3Phase.Thinking) ∧
+    (∀ s t, s.phase = Qwen3Phase.Thinking → t ≠ G.thinkCloseTok →
+      s.thinkTokens + 1 ≥ s.maxThinkTokens → (G.step s t).phase = Qwen3Phase.InjectingTokens) :=
+  qwen3_native_think_fd_obs_equiv G oracle st hF hAcc
+
+example {State Tok : Type}
+    (A : GrammarDFA State Tok) (oracle : State → List Tok → Tok)
+    (st0 : DecodeState State Tok) {P : List Tok} {sPost : State}
+    (hP : ForcedChain A st0.gstate P sPost) (lcPost : Tok) (n : Nat) :
+    let stForce := stepwiseRun A oracle (P.length + n) st0
+    let stPref  := stepwiseRun A (fun s em => oracle s ((st0.emitted ++ P) ++ em)) n
+      { pos := st0.pos + P.length, lastCommitted := lcPost, gstate := sPost, emitted := [] }
+    stForce.emitted = st0.emitted ++ P ++ stPref.emitted ∧
+    stForce.gstate = stPref.gstate ∧
+    stForce.pos = stPref.pos :=
+  qwen3_disable_thinking_prefix_equiv A oracle st0 hP lcPost n
+
+example {Tok : Type} [DecidableEq Tok]
+    (openTok closeTok : Tok) (hNe : openTok ≠ closeTok) :
+    (∀ r c : List Tok, closeTok ∉ r →
+      let p := splitThinkStream openTok closeTok (openTok :: r ++ closeTok :: c)
+      p = (r, c) ∧ openTok :: p.1 ++ closeTok :: p.2 = openTok :: r ++ closeTok :: c) ∧
+    (∀ c : List Tok, closeTok ∉ c → c.head? ≠ some openTok →
+      splitThinkStream openTok closeTok c = ([], c)) ∧
+    (∀ r : List Tok, closeTok ∉ r →
+      splitThinkStream openTok closeTok (openTok :: r) = (r, [])) :=
+  qwen3_think_partition_bijection openTok closeTok hNe
+
+/-! ## Module 4 (`QkNormRotationProof`): Theorem Family T6a (3 Theorems) -/
+
+example (H h d : Nat) (s : Int)
+    (W R1 : Nat → Nat → Int) (γ x : Nat → Int)
+    (hortho : IsScaledOrtho H s R1) :
+    let u  := headSlice h d (matVec H W x)
+    let u' := headSlice h d (matVec H (matMul H W (matTranspose R1)) (matVec H R1 x))
+    (∀ j, u' j = s * u j) ∧
+    sqNorm d u' = (s * s) * sqNorm d u ∧
+    (∀ j, (diagScale γ u' j * diagScale γ u' j) * sqNorm d u =
+          (diagScale γ u j * diagScale γ u j) * sqNorm d u') :=
+  r1_qknorm_exact_invariance H h d s W R1 γ x hortho
+
+example (numHeads d T : Nat) (s : Int)
+    (R2 : Nat → Nat → Int)
+    (α : Nat → Nat → Int)
+    (V : Nat → Nat → Nat → Int)
+    (Wo : Nat → Nat → Nat → Int)
+    (hortho : IsScaledOrtho d s R2) (i : Nat) :
+    let VRot : Nat → Nat → Nat → Int := fun h t => matVec d R2 (V h t)
+    let WoRot : Nat → Nat → Nat → Int := fun h => matMul d (Wo h) (matTranspose R2)
+    let attnOrig : Nat → Nat → Int := fun h => headAttnOut T (α h) (V h)
+    let attnRot  : Nat → Nat → Int := fun h => headAttnOut T (α h) (VRot h)
+    multiHeadOutProj numHeads d WoRot attnRot i =
+      s * multiHeadOutProj numHeads d Wo attnOrig i :=
+  r2_value_output_exact_invariance numHeads d T s R2 α V Wo hortho i
+
+example :
+    IsScaledOrtho 2 2 hadamard2 ∧
+    ∀ c : Int, ¬ (∀ i, i < 2 →
+      diagScale nonUniformGain (matVec 2 hadamard2 basisVec0) i =
+      c * matVec 2 hadamard2 (diagScale nonUniformGain basisVec0) i) :=
+  post_qproj_rotation_qknorm_noncomm
+
 /-! ## Strict Exact Axiom Pinning (`⊆ {propext, Classical.choice, Quot.sound}`, `0 sorryAx`) -/
 
 /-- info: 'DualBentK4.dual_bent_table_56b_symmetric' does not depend on any axioms -/
@@ -555,5 +676,29 @@ example {DfaState Tok : Type}
 /-- info: 'SpecGrammarLUT.tool_phase_max_calls_invariant' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
 #print axioms SpecGrammarLUT.tool_phase_max_calls_invariant
+
+/-- info: 'SpecGrammarLUT.qwen3_native_think_fd_obs_equiv' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms SpecGrammarLUT.qwen3_native_think_fd_obs_equiv
+
+/-- info: 'SpecGrammarLUT.qwen3_disable_thinking_prefix_equiv' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms SpecGrammarLUT.qwen3_disable_thinking_prefix_equiv
+
+/-- info: 'SpecGrammarLUT.qwen3_think_partition_bijection' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms SpecGrammarLUT.qwen3_think_partition_bijection
+
+/-- info: 'QkNormRotation.r1_qknorm_exact_invariance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms QkNormRotation.r1_qknorm_exact_invariance
+
+/-- info: 'QkNormRotation.r2_value_output_exact_invariance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms QkNormRotation.r2_value_output_exact_invariance
+
+/-- info: 'QkNormRotation.post_qproj_rotation_qknorm_noncomm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms QkNormRotation.post_qproj_rotation_qknorm_noncomm
 
 end SphereLUT.Challenge

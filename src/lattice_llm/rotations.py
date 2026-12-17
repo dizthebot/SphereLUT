@@ -130,6 +130,10 @@ def _factor_kronecker_dim(d: int) -> tuple[list[int], int]:
         return [12], 256
     if d == 3584:
         return [28], 128
+    if d == 2560:
+        return [20], 128
+    if d == 5120:
+        return [20], 256
     if d == 18944:
         return [37], 512
 
@@ -209,6 +213,43 @@ def kronecker_hadamard_last(
     return y.to(dtype=orig_dtype)
 
 
+def mlp_fwht_block_size(d: int, max_block: int = 512) -> int:
+    """Largest power-of-2 block size <= min(d, max_block) dividing `d` (exact runtime smem contract)."""
+    if d <= 0:
+        raise ValueError(f"Expected positive dimension, got {d}")
+    largest_pow2 = d & -d
+    return min(int(largest_pow2), int(max_block))
+
+
+def block_fwht_last(
+    x: torch.Tensor,
+    signs: torch.Tensor | None = None,
+    block_size: int | None = None,
+    max_block: int = 512,
+    inverse: bool = False,
+) -> torch.Tensor:
+    """Exact orthogonal block-FWHT `(I_{d/B} x H_B)` along the last dim (matches CUDA/CPU `swiglu_fwht_mlp_kernel`).
+
+    Forward (`inverse=False`): `y = (x * signs) @ (I_{d/B} x H_B)`.
+    Inverse (`inverse=True`):  `x = (y @ (I_{d/B} x H_B)) * signs` (H_B is symmetric orthogonal).
+    """
+    d = int(x.shape[-1])
+    blk = int(block_size) if (block_size is not None and block_size > 0) else mlp_fwht_block_size(d, max_block=max_block)
+    if blk <= 0 or (blk & (blk - 1)) != 0 or d % blk != 0:
+        raise ValueError(f"Invalid block_size={blk} for dim={d}")
+    orig_shape = x.shape
+    orig_dtype = x.dtype
+    work_dtype = torch.float32 if orig_dtype in (torch.float16, torch.bfloat16) else orig_dtype
+    y = x.to(dtype=work_dtype)
+    if signs is not None and not inverse:
+        y = y * signs.to(device=y.device, dtype=work_dtype)
+    n_blk = d // blk
+    y = fwht_last(y.reshape(-1, n_blk, blk)).reshape(orig_shape)
+    if signs is not None and inverse:
+        y = y * signs.to(device=y.device, dtype=work_dtype)
+    return y.to(dtype=orig_dtype)
+
+
 def make_random_signs(d: int, seed: int, device: str | torch.device = "cuda") -> torch.Tensor:
     gen = torch.Generator(device="cpu").manual_seed(seed)
     bits = torch.randint(0, 2, (d,), generator=gen, dtype=torch.int64)
@@ -240,18 +281,27 @@ def fold_quarot_rotations(
     model: nn.Module,
     seed: int = 20261208,
     register_hooks: bool = True,
+    mlp_block_fwht: bool = True,
+    mlp_max_block: int = 512,
 ) -> dict[str, Any]:
-    """Fold exact orthogonal QuaRot/SpinQuant rotations statically into a Llama/Qwen2/SmolLM2 model.
+    """Fold exact orthogonal QuaRot/SpinQuant rotations statically into a Llama/Qwen2/Qwen3/SmolLM2 model.
 
     Statically folded (ZERO online rotation cost):
-      1. All RMSNorm weights absorbed into adjacent linear layers (unties tied lm_head first!).
-      2. Global residual rotation R_1 (Kronecker-Hadamard on d_model) folded into embed_tokens,
-         q/k/v/o_proj, gate/up/down_proj, and lm_head.
-      3. Per-head H_{d_h} folded statically into v_proj (output) and o_proj (input) — GQA-safe!
-      4. MLP intermediate rotation R_mlp folded into down_proj (input), paired with an online
+      1. All residual RMSNorm weights absorbed into adjacent linear layers (unties tied lm_head first!).
+         Per-head QK-RMSNorm (`self_attn.q_norm`, `self_attn.k_norm` on Qwen3) is preserved untouched
+         (exact invariance under `R_1` and `R_2` per Lean Theorem T6a).
+      2. Global residual rotation R_1 (Kronecker-Hadamard on d_model, incl. Paley-I H_20 x H_256 for
+         H=5120 and H_20 x H_128 for H=2560) folded into embed_tokens, q/k/v/o_proj, gate/up/down_proj,
+         and lm_head.
+      3. Per-head H_{d_h} folded statically into v_proj (output) and o_proj (input) — GQA-safe &
+         decoupled `q_dim = n_q * head_dim != hidden_size` safe (Qwen3-0.6B!).
+      4. MLP intermediate rotation R_mlp (`I_{I/B} x H_B`, `B = min(I & -I, 512)` when
+         `mlp_block_fwht=True`, matching CUDA/CPU `swiglu_fwht_mlp_kernel` bit-for-bit across all
+         Qwen2.5 & Qwen3 intermediate dims) folded into down_proj (input), paired with an online
          pre-hook on every down_proj (SwiGLU does not commute with R_mlp).
 
-    Returns a metadata dict including `signs_r1`, `signs_mlp`, `head_dim`, `hooks`, and `remove_hooks`.
+    Returns a metadata dict including `signs_r1`, `signs_mlp`, `head_dim`, `mlp_fwht_block`, `hooks`,
+    and `remove_hooks`.
     """
     embed, layers, final_norm, lm_head = _get_transformer_parts(model)
     d_model = int(embed.weight.shape[1])
@@ -333,13 +383,22 @@ def fold_quarot_rotations(
 
         # Input-side R_mlp folded into down_proj, matched by online pre-hook on SwiGLU output
         d_w = mlp.down_proj.weight.detach().to(torch.float64)
-        mlp.down_proj.weight.copy_(kronecker_hadamard_last(d_w, signs_mlp_f64).to(dtype=mlp.down_proj.weight.dtype))
+        mlp_blk = mlp_fwht_block_size(d_intermediate, max_block=mlp_max_block)
+        if mlp_block_fwht:
+            mlp.down_proj.weight.copy_(
+                block_fwht_last(d_w, signs_mlp_f64, block_size=mlp_blk).to(dtype=mlp.down_proj.weight.dtype)
+            )
+        else:
+            mlp.down_proj.weight.copy_(kronecker_hadamard_last(d_w, signs_mlp_f64).to(dtype=mlp.down_proj.weight.dtype))
 
         if register_hooks:
-            def _make_down_hook(s_vec: torch.Tensor):
+            def _make_down_hook(s_vec: torch.Tensor, use_blk: bool = mlp_block_fwht, blk_sz: int = mlp_blk):
                 def _pre_hook(_mod: nn.Module, inputs: tuple[torch.Tensor, ...]) -> tuple[torch.Tensor, ...]:
                     x_in = inputs[0]
-                    x_rot = kronecker_hadamard_last(x_in, s_vec.to(device=x_in.device))
+                    if use_blk:
+                        x_rot = block_fwht_last(x_in, s_vec.to(device=x_in.device), block_size=blk_sz)
+                    else:
+                        x_rot = kronecker_hadamard_last(x_in, s_vec.to(device=x_in.device))
                     return (x_rot, *inputs[1:])
 
                 return _pre_hook
@@ -356,6 +415,7 @@ def fold_quarot_rotations(
         "d_model": d_model,
         "d_intermediate": d_intermediate,
         "head_dim": head_dim,
+        "mlp_fwht_block": mlp_fwht_block_size(d_intermediate, max_block=mlp_max_block) if mlp_block_fwht else 0,
         "untied_lm_head": tied_initially,
         "signs_r1": signs_r1,
         "signs_mlp": signs_mlp,

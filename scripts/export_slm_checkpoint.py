@@ -40,6 +40,8 @@ FLAG_HAS_KVHIST = 1 << 0
 FLAG_HAS_MIPS = 1 << 1
 FLAG_EXACT_K4_FWHT = 1 << 2
 FLAG_CAYLEY_R2_FOLDED = 1 << 3
+FLAG_HAS_QK_NORM = 1 << 4
+FLAG_TIED_EMBEDDINGS = 1 << 5
 
 DTYPE_F32 = 0
 DTYPE_F16 = 1
@@ -351,7 +353,7 @@ def export_slm(
     intermediate_size = int(cfg["intermediate_size"])
     num_q_heads = int(cfg["num_attention_heads"])
     num_kv_heads = int(cfg["num_key_value_heads"])
-    head_dim = hidden_size // num_q_heads
+    head_dim = int(cfg.get("head_dim") or (hidden_size // num_q_heads))
     vocab_size = int(cfg["vocab_size"])
     rms_norm_eps = float(cfg["rms_norm_eps"])
     rope_theta = float(cfg["rope_theta"])
@@ -360,13 +362,14 @@ def export_slm(
     group_size = int(manifest["group_size"])
     bpd_eff = float(manifest["bpd_eff"])
 
-    # Determine online MLP FWHT block size (exact match with streaming_7b.fast_kronecker_hadamard)
+    # Determine online MLP FWHT block size (exact match with streaming_7b.fast_kronecker_hadamard;
+    # capped at 512 to match CUDA smem[512] in runtime/spherelut_sm89_decode.cu).
     if intermediate_size == 18944:
         mlp_fwht_block = 512
     elif intermediate_size == 11008:
         mlp_fwht_block = 256
     elif (intermediate_size & (intermediate_size - 1)) == 0:
-        mlp_fwht_block = intermediate_size
+        mlp_fwht_block = min(intermediate_size, 512)
     else:
         # Largest power-of-2 factor up to 512
         blk = 512
@@ -386,6 +389,8 @@ def export_slm(
     lm_head_bf16: torch.Tensor | None = None
     final_norm_f32: torch.Tensor | None = None
     codebook_size = 128
+    is_tied_embeddings = False
+    has_qk_norm = False
 
     with safe_open(str(weights_path), framework="pt", device="cpu") as f:
         all_keys = set(f.keys())
@@ -405,21 +410,58 @@ def export_slm(
         signs_mlp_t = f.get_tensor("signs_mlp").to(torch.float32).contiguous()
         assert int(signs_mlp_t.shape[0]) == intermediate_size
         embed_t = f.get_tensor("embed_tokens.weight").to(torch.bfloat16).contiguous()
-        lm_head_bf16 = f.get_tensor("lm_head.weight").to(torch.bfloat16).contiguous()
+        if "lm_head.weight" in all_keys:
+            lm_head_bf16 = f.get_tensor("lm_head.weight").to(torch.bfloat16).contiguous()
+            if (
+                bool(cfg.get("tie_word_embeddings", False))
+                and lm_head_bf16.shape == embed_t.shape
+                and bool(torch.equal(lm_head_bf16, embed_t))
+            ):
+                is_tied_embeddings = True
+                flags |= FLAG_TIED_EMBEDDINGS
+        else:
+            lm_head_bf16 = embed_t
+            is_tied_embeddings = True
+            flags |= FLAG_TIED_EMBEDDINGS
         final_norm_f32 = f.get_tensor("model.norm.weight").to(torch.float32).contiguous()
 
         tensor_records.append(("shared_codebook", DTYPE_F32, tuple(int(x) for x in cb_t.shape), _tensor_to_raw(cb_t, DTYPE_F32)))
         tensor_records.append(("shared_gammas", DTYPE_F32, tuple(int(x) for x in gm_t.shape), _tensor_to_raw(gm_t, DTYPE_F32)))
         tensor_records.append(("signs_mlp", DTYPE_F32, tuple(int(x) for x in signs_mlp_t.shape), _tensor_to_raw(signs_mlp_t, DTYPE_F32)))
         tensor_records.append(("embed_tokens.weight", DTYPE_BF16, tuple(int(x) for x in embed_t.shape), _tensor_to_raw(embed_t, DTYPE_BF16)))
-        tensor_records.append(("lm_head.weight", DTYPE_BF16, tuple(int(x) for x in lm_head_bf16.shape), _tensor_to_raw(lm_head_bf16, DTYPE_BF16)))
+        if not is_tied_embeddings:
+            tensor_records.append(("lm_head.weight", DTYPE_BF16, tuple(int(x) for x in lm_head_bf16.shape), _tensor_to_raw(lm_head_bf16, DTYPE_BF16)))
         tensor_records.append(("model.norm.weight", DTYPE_F32, tuple(int(x) for x in final_norm_f32.shape), _tensor_to_raw(final_norm_f32, DTYPE_F32)))
 
+        qk_norm_layers = 0
         for l_idx in range(num_layers):
             n_attn = f.get_tensor(f"layers.{l_idx}.input_layernorm.weight").to(torch.float32).contiguous()
             n_mlp = f.get_tensor(f"layers.{l_idx}.post_attention_layernorm.weight").to(torch.float32).contiguous()
             tensor_records.append((f"L{l_idx}.norm_attn", DTYPE_F32, (hidden_size,), _tensor_to_raw(n_attn, DTYPE_F32)))
             tensor_records.append((f"L{l_idx}.norm_mlp", DTYPE_F32, (hidden_size,), _tensor_to_raw(n_mlp, DTYPE_F32)))
+
+            qn_key = (
+                f"layers.{l_idx}.self_attn.q_norm.weight"
+                if f"layers.{l_idx}.self_attn.q_norm.weight" in all_keys
+                else (f"layers.{l_idx}.q_norm.weight" if f"layers.{l_idx}.q_norm.weight" in all_keys else None)
+            )
+            kn_key = (
+                f"layers.{l_idx}.self_attn.k_norm.weight"
+                if f"layers.{l_idx}.self_attn.k_norm.weight" in all_keys
+                else (f"layers.{l_idx}.k_norm.weight" if f"layers.{l_idx}.k_norm.weight" in all_keys else None)
+            )
+            if (qn_key is None) != (kn_key is None):
+                raise ValueError(f"Layer {l_idx} has only one of q_norm/k_norm (qn={qn_key}, kn={kn_key})")
+            if qn_key is not None and kn_key is not None:
+                qn_t = f.get_tensor(qn_key).to(torch.float32).contiguous()
+                kn_t = f.get_tensor(kn_key).to(torch.float32).contiguous()
+                if tuple(int(x) for x in qn_t.shape) != (head_dim,) or tuple(int(x) for x in kn_t.shape) != (head_dim,):
+                    raise ValueError(
+                        f"Layer {l_idx} q_norm/k_norm shape mismatch: qn={tuple(qn_t.shape)} kn={tuple(kn_t.shape)} expected=({head_dim},)"
+                    )
+                tensor_records.append((f"L{l_idx}.q_norm", DTYPE_F32, (head_dim,), _tensor_to_raw(qn_t, DTYPE_F32)))
+                tensor_records.append((f"L{l_idx}.k_norm", DTYPE_F32, (head_dim,), _tensor_to_raw(kn_t, DTYPE_F32)))
+                qk_norm_layers += 1
 
             for pname, pshort in PROJ_MAP:
                 k_codes = f"layers.{l_idx}.{pname}.codes"
@@ -439,6 +481,12 @@ def export_slm(
                 if k_bias in all_keys:
                     b_t = f.get_tensor(k_bias).to(torch.float32).contiguous()
                     tensor_records.append((f"L{l_idx}.{pshort}.bias", DTYPE_F32, tuple(int(x) for x in b_t.shape), _tensor_to_raw(b_t, DTYPE_F32)))
+
+        if qk_norm_layers == num_layers and num_layers > 0:
+            has_qk_norm = True
+            flags |= FLAG_HAS_QK_NORM
+        elif qk_norm_layers != 0:
+            raise ValueError(f"Partial q_norm/k_norm across layers: {qk_norm_layers}/{num_layers}")
 
     # Optional KV-hist 2.0b metadata (8D-MultiShell-128 codebook + gammas [1.0, 0.62], 4 sink tokens)
     kv_sink_tokens = 0
@@ -504,6 +552,10 @@ def export_slm(
         "run_id": manifest.get("run_id", ckpt_dir.name),
         "codebook_name": manifest.get("codebook_name", ""),
         "is_exact_k4_fwht": is_exact_k4,
+        "has_qk_norm": has_qk_norm,
+        "tied_embeddings": is_tied_embeddings,
+        "head_dim": head_dim,
+        "q_dim": num_q_heads * head_dim,
         "d_block": d_block,
         "m_stages": m_stages,
         "group_size": group_size,
@@ -651,6 +703,10 @@ def export_slm(
         "num_tensors": num_tensors,
         "sha256": digest.hex(),
         "is_exact_k4_fwht": is_exact_k4,
+        "has_qk_norm": has_qk_norm,
+        "tied_embeddings": is_tied_embeddings,
+        "head_dim": head_dim,
+        "q_dim": num_q_heads * head_dim,
         "with_kvhist": with_kvhist,
         "with_mips": with_mips,
         "mips_meta": mips_meta,

@@ -30,7 +30,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from safetensors import safe_open
-from transformers import Qwen2Config, Qwen2ForCausalLM
+from transformers import Qwen2Config, Qwen2ForCausalLM, Qwen3Config, Qwen3ForCausalLM
 from transformers.cache_utils import DynamicCache
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +38,7 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from lattice_llm.streaming_7b import fast_kronecker_hadamard  # noqa: E402
+from lattice_llm.streaming_7b import fast_mlp_block_hadamard  # noqa: E402
 
 PROJ_PAIRS: tuple[tuple[str, str, str], ...] = (
     ("self_attn", "q_proj", "q"),
@@ -197,6 +197,16 @@ def build_pytorch_ref_model(
     if use_packed_linear is None:
         use_packed_linear = (ref_device == "cuda") or (int(cfg_d["hidden_size"]) >= 3072)
 
+    pw_path = ckpt_dir / "packed_weights.safetensors"
+    with safe_open(str(pw_path), framework="pt", device="cpu") as f:
+        keys = set(f.keys())
+
+    has_qk_norm = bool(
+        cfg_d.get("has_qk_norm", False)
+        or "layers.0.self_attn.q_norm.weight" in keys
+        or "layers.0.q_norm.weight" in keys
+    )
+    is_qwen3 = bool(str(cfg_d.get("model_type", "")).lower() == "qwen3" or has_qk_norm)
     qcfg_kwargs: dict[str, Any] = {
         "vocab_size": int(cfg_d["vocab_size"]),
         "hidden_size": int(cfg_d["hidden_size"]),
@@ -210,16 +220,26 @@ def build_pytorch_ref_model(
         "max_position_embeddings": 32768,
         "attn_implementation": "eager",
     }
-    qcfg = Qwen2Config(**qcfg_kwargs)
-    with torch.device("meta"):
-        model: Any = Qwen2ForCausalLM(qcfg)
+    if cfg_d.get("head_dim") is not None:
+        qcfg_kwargs["head_dim"] = int(cfg_d["head_dim"])
+    qcfg: Any
+    model: Any
+    if is_qwen3:
+        qcfg = Qwen3Config(**qcfg_kwargs)
+        with torch.device("meta"):
+            model = Qwen3ForCausalLM(qcfg)
+    else:
+        qcfg = Qwen2Config(**qcfg_kwargs)
+        with torch.device("meta"):
+            model = Qwen2ForCausalLM(qcfg)
     model.eval()
     # Reinitialize rotary_emb cleanly on target device
-    rot_cls = type(model.model.rotary_emb)
-    model.model.rotary_emb = rot_cls(config=qcfg).to(device=dev)
+    model_inner: Any = model.model
+    rot_cls: Any = type(model_inner.rotary_emb)
+    model_inner.rotary_emb = rot_cls(config=qcfg).to(device=dev)
 
     group_size = int(manifest["group_size"])
-    pw_path = ckpt_dir / "packed_weights.safetensors"
+    mlp_fwht_blk = int(cfg_d.get("mlp_fwht_block", 0) or 0) or None
     with safe_open(str(pw_path), framework="pt", device="cpu") as f:
         keys = set(f.keys())
         cb = f.get_tensor("shared_codebook").to(device=dev, dtype=torch.float32).contiguous()
@@ -228,18 +248,19 @@ def build_pytorch_ref_model(
 
         emb_bf16 = f.get_tensor("embed_tokens.weight").to(device=dev, dtype=torch.bfloat16).contiguous()
         head_bf16 = f.get_tensor("lm_head.weight").to(device=dev, dtype=torch.bfloat16).contiguous()
-        model.model.embed_tokens = _Bf16StorageFp32Embedding(emb_bf16)
+        model_inner.embed_tokens = _Bf16StorageFp32Embedding(emb_bf16)
         model.lm_head = _Bf16StorageFp32Linear(head_bf16)
-        model.model.norm.weight = nn.Parameter(
+        model_inner.norm.weight = nn.Parameter(
             f.get_tensor("model.norm.weight").to(device=dev, dtype=ref_dtype).contiguous(), requires_grad=False
         )
 
         def _down_pre_hook(_mod: nn.Module, ins: tuple[Any, ...]) -> tuple[Any, ...]:
             x0 = ins[0]
-            x_rot = fast_kronecker_hadamard(x0, signs_mlp.to(device=x0.device))
+            x_rot = fast_mlp_block_hadamard(x0, signs_mlp.to(device=x0.device), block_size=mlp_fwht_blk)
             return (x_rot, *ins[1:])
 
-        for l_idx, layer in enumerate(model.model.layers):
+        for l_idx, layer_raw in enumerate(model_inner.layers):
+            layer: Any = layer_raw
             layer.input_layernorm.weight = nn.Parameter(
                 f.get_tensor(f"layers.{l_idx}.input_layernorm.weight").to(device=dev, dtype=ref_dtype).contiguous(),
                 requires_grad=False,
@@ -250,6 +271,17 @@ def build_pytorch_ref_model(
                 .contiguous(),
                 requires_grad=False,
             )
+            if is_qwen3:
+                qn_k = f"layers.{l_idx}.self_attn.q_norm.weight" if f"layers.{l_idx}.self_attn.q_norm.weight" in keys else f"layers.{l_idx}.q_norm.weight"
+                kn_k = f"layers.{l_idx}.self_attn.k_norm.weight" if f"layers.{l_idx}.self_attn.k_norm.weight" in keys else f"layers.{l_idx}.k_norm.weight"
+                layer.self_attn.q_norm.weight = nn.Parameter(
+                    f.get_tensor(qn_k).to(device=dev, dtype=ref_dtype).contiguous(),
+                    requires_grad=False,
+                )
+                layer.self_attn.k_norm.weight = nn.Parameter(
+                    f.get_tensor(kn_k).to(device=dev, dtype=ref_dtype).contiguous(),
+                    requires_grad=False,
+                )
             for cname, pname, _ in PROJ_PAIRS:
                 cont = getattr(layer, cname)
                 codes = f.get_tensor(f"layers.{l_idx}.{pname}.codes").to(device=dev).contiguous()

@@ -1337,6 +1337,7 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
     num_q_heads_ = static_cast<int>(hdr_.num_q_heads);
     num_kv_heads_ = static_cast<int>(hdr_.num_kv_heads);
     head_dim_ = static_cast<int>(hdr_.head_dim);
+    q_dim_ = num_q_heads_ * head_dim_;
     gqa_rep_ = num_q_heads_ / num_kv_heads_;
     vocab_size_ = static_cast<int>(hdr_.vocab_size);
     d_block_ = static_cast<int>(hdr_.d_block);
@@ -1412,7 +1413,7 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
     }
     signs_mlp_ = reinterpret_cast<const float*>(slm.get_tensor("signs_mlp").data);
     embed_bf16_ = reinterpret_cast<const uint16_t*>(slm.get_tensor("embed_tokens.weight").data);
-    lm_head_bf16_ = reinterpret_cast<const uint16_t*>(slm.get_tensor("lm_head.weight").data);
+    lm_head_bf16_ = reinterpret_cast<const uint16_t*>(slm.get_lm_head_tensor().data);
     final_norm_ = reinterpret_cast<const float*>(slm.get_tensor("model.norm.weight").data);
 
     // Repack all layers into 64-row cache-line-aligned tiles (parallel across 8 cores!)
@@ -1425,6 +1426,12 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
         std::string pfx = "L" + std::to_string(l) + ".";
         ly.norm_attn = reinterpret_cast<const float*>(slm.get_tensor(pfx + "norm_attn").data);
         ly.norm_mlp = reinterpret_cast<const float*>(slm.get_tensor(pfx + "norm_mlp").data);
+        if (const auto* qn_tv = slm.find_tensor(pfx + "q_norm")) {
+            ly.q_norm = reinterpret_cast<const float*>(qn_tv->data);
+        }
+        if (const auto* kn_tv = slm.find_tensor(pfx + "k_norm")) {
+            ly.k_norm = reinterpret_cast<const float*>(kn_tv->data);
+        }
 
         auto load_slice = [&](const std::string& pshort) -> RawProjSlice {
             const auto& c_tv = slm.get_tensor(pfx + pshort + ".codes");
@@ -1447,7 +1454,7 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
         repack_fused_cpu_proj({q_sl, k_sl, v_sl}, hidden_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.qkv);
 
         auto o_sl = load_slice("o");
-        repack_fused_cpu_proj({o_sl}, hidden_size_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.o_proj);
+        repack_fused_cpu_proj({o_sl}, q_dim_, d_block_, m_stages_, d_draft_, group_size_, *pool_, ly.o_proj);
 
         auto gate_sl = load_slice("gate");
         auto up_sl = load_slice("up");
@@ -1568,13 +1575,13 @@ CpuAvx512Engine::CpuAvx512Engine(const SlmFile& slm, const RunOptions& opts)
     }
 
     // Scratch buffers
-    int max_K = std::max(hidden_size_, inter_size_);
+    int max_K = std::max({hidden_size_, inter_size_, q_dim_});
     int max_blocks = max_K / d_block_;
     int max_grp = max_K / group_size_;
     buf_h_.resize(hidden_size_);
     buf_norm_.resize(hidden_size_);
     buf_qkv_.resize((num_q_heads_ + 2 * num_kv_heads_) * head_dim_);
-    buf_attn_out_.resize(hidden_size_);
+    buf_attn_out_.resize(q_dim_);
     buf_gate_up_.resize(2 * inter_size_);
     buf_mlp_mid_.resize(inter_size_);
     buf_lut_fp32_.resize(static_cast<size_t>(max_blocks) * 256);
@@ -2178,11 +2185,23 @@ void CpuAvx512Engine::forward_token_hidden(int32_t token_id, int32_t pos, float*
         float* k_ptr = buf_qkv_.data() + q_dim;
         float* v_ptr = buf_qkv_.data() + q_dim + kv_dim;
 
+        // Optional Qwen3 per-head QK-RMSNorm (applied before RoPE & KV write)
+        if (ly.q_norm != nullptr) {
+            for (int qh = 0; qh < num_q_heads_; ++qh) {
+                rmsnorm_avx512(q_ptr + qh * head_dim_, ly.q_norm, q_ptr + qh * head_dim_, head_dim_, hdr_.rms_norm_eps);
+            }
+        }
+        if (ly.k_norm != nullptr) {
+            for (int kh = 0; kh < num_kv_heads_; ++kh) {
+                rmsnorm_avx512(k_ptr + kh * head_dim_, ly.k_norm, k_ptr + kh * head_dim_, head_dim_, hdr_.rms_norm_eps);
+            }
+        }
+
         if (!use_kvhist20_) {
             attention_step(l, pos, q_ptr, k_ptr, v_ptr, buf_attn_out_.data());
         } else {
-            // Subtract k_bias for analytical RoPE(k_bias, s) split!
-            if (!ly.k_bias.empty()) {
+            // Subtract k_bias for analytical RoPE(k_bias, s) split (only when k_norm is absent)!
+            if (ly.k_norm == nullptr && !ly.k_bias.empty()) {
                 for (int j = 0; j < kv_dim; ++j) k_ptr[j] -= ly.k_bias[j];
             }
             attention_step_kvhist20(l, pos, q_ptr, k_ptr, v_ptr, buf_attn_out_.data());
@@ -2234,7 +2253,7 @@ void CpuAvx512Engine::forward_batch_hidden(
     const int q_dim = num_q_heads_ * head_dim_;
     const int kv_dim = num_kv_heads_ * head_dim_;
     const int qkv_dim = q_dim + 2 * kv_dim;
-    const int max_K = std::max(hidden_size_, inter_size_);
+    const int max_K = std::max({hidden_size_, inter_size_, q_dim});
     const int max_blocks = max_K / d_block_;
     const int max_grp = max_K / group_size_;
 
@@ -2243,7 +2262,7 @@ void CpuAvx512Engine::forward_batch_hidden(
         b_h_.resize(static_cast<size_t>(kCpuBatchMax) * hidden_size_);
         b_norm_.resize(static_cast<size_t>(kCpuBatchMax) * hidden_size_);
         b_qkv_.resize(static_cast<size_t>(kCpuBatchMax) * qkv_dim);
-        b_attn_out_.resize(static_cast<size_t>(kCpuBatchMax) * hidden_size_);
+        b_attn_out_.resize(static_cast<size_t>(kCpuBatchMax) * q_dim);
         b_gate_up_.resize(static_cast<size_t>(kCpuBatchMax) * 2 * inter_size_);
         b_mlp_mid_.resize(static_cast<size_t>(kCpuBatchMax) * inter_size_);
         if (lut_mode_id_ == 0) {
@@ -2287,11 +2306,21 @@ void CpuAvx512Engine::forward_batch_hidden(
             float* q_ptr = b_qkv_.data() + static_cast<size_t>(t) * qkv_dim;
             float* k_ptr = q_ptr + q_dim;
             float* v_ptr = k_ptr + kv_dim;
-            float* a_out = b_attn_out_.data() + static_cast<size_t>(t) * hidden_size_;
+            float* a_out = b_attn_out_.data() + static_cast<size_t>(t) * q_dim;
+            if (ly.q_norm != nullptr) {
+                for (int qh = 0; qh < num_q_heads_; ++qh) {
+                    rmsnorm_avx512(q_ptr + qh * head_dim_, ly.q_norm, q_ptr + qh * head_dim_, head_dim_, hdr_.rms_norm_eps);
+                }
+            }
+            if (ly.k_norm != nullptr) {
+                for (int kh = 0; kh < num_kv_heads_; ++kh) {
+                    rmsnorm_avx512(k_ptr + kh * head_dim_, ly.k_norm, k_ptr + kh * head_dim_, head_dim_, hdr_.rms_norm_eps);
+                }
+            }
             if (!use_kvhist20_) {
                 attention_step(l, pos0 + t, q_ptr, k_ptr, v_ptr, a_out);
             } else {
-                if (!ly.k_bias.empty()) {
+                if (ly.k_norm == nullptr && !ly.k_bias.empty()) {
                     for (int j = 0; j < kv_dim; ++j) k_ptr[j] -= ly.k_bias[j];
                 }
                 attention_step_kvhist20(l, pos0 + t, q_ptr, k_ptr, v_ptr, a_out);

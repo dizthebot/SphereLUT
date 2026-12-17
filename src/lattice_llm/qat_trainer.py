@@ -261,6 +261,13 @@ def run_lever3d_qat(
             if nm is not None and hasattr(nm, "weight") and nm.weight is not None:
                 nm.weight.requires_grad_(True)
                 a_params.append(nm.weight)
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            for qk_attr in ("q_norm", "k_norm"):
+                nm = getattr(attn_m, qk_attr, None)
+                if nm is not None and hasattr(nm, "weight") and nm.weight is not None:
+                    nm.weight.requires_grad_(True)
+                    a_params.append(nm.weight)
     inner = getattr(student_model, "model", None)
     if inner is not None and hasattr(inner, "norm") and getattr(inner.norm, "weight", None) is not None:
         inner.norm.weight.requires_grad_(True)
@@ -2447,6 +2454,7 @@ class PackedQATConfig:
     stage_max_lines: list[int] | None = None
     heartbeat_sec: float = 600.0
     resume_ckpt_path: str | None = None
+    cpu_embed_tokens: bool = False
 
     @property
     def tokens_per_step(self) -> int:
@@ -2574,7 +2582,13 @@ def _chunked_lm_head_loss_and_backward(
             (loss_t * grad_scale).backward()
         return float(loss_t.item()), float(kl_t.item()), float(ce_t.item())
 
-    out_inner = inner(input_ids=input_ids, use_cache=False)
+    embed_mod: Any = getattr(inner, "embed_tokens", None) if inner is not None else None
+    if embed_mod is not None and getattr(embed_mod, "weight", None) is not None and embed_mod.weight.device.type == "cpu" and input_ids.device.type != "cpu":
+        with torch.no_grad():
+            inputs_embeds = embed_mod(input_ids.detach().to("cpu")).to(device=input_ids.device)
+        out_inner = inner(inputs_embeds=inputs_embeds, use_cache=False)
+    else:
+        out_inner = inner(input_ids=input_ids, use_cache=False)
     h_full = out_inner.last_hidden_state if hasattr(out_inner, "last_hidden_state") else out_inner[0]
     h_pred = h_full[:, :-1, :].reshape(-1, int(h_full.shape[-1]))
     n_tok = int(h_pred.shape[0])
@@ -2749,6 +2763,12 @@ def _run_pv_sd_ldlq_qat(
             nm = getattr(layer, nm_attr, None)
             if nm is not None and getattr(nm, "weight", None) is not None:
                 norm_bias_params.append(nm.weight)
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            for qk_attr in ("q_norm", "k_norm"):
+                nm = getattr(attn_m, qk_attr, None)
+                if nm is not None and getattr(nm, "weight", None) is not None:
+                    norm_bias_params.append(nm.weight)
     inner = getattr(q_model, "model", None) or getattr(q_model, "transformer", None)
     if inner is not None and hasattr(inner, "norm") and getattr(inner.norm, "weight", None) is not None:
         norm_bias_params.append(inner.norm.weight)
@@ -3521,6 +3541,12 @@ def _run_group_pv_sd_ldlq_qat(
             nm = getattr(layer, nm_attr, None)
             if nm is not None and getattr(nm, "weight", None) is not None:
                 norm_bias_params.append(nm.weight)
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            for qk_attr in ("q_norm", "k_norm"):
+                nm = getattr(attn_m, qk_attr, None)
+                if nm is not None and getattr(nm, "weight", None) is not None:
+                    norm_bias_params.append(nm.weight)
     inner = getattr(q_model, "model", None) or getattr(q_model, "transformer", None)
     if inner is not None and hasattr(inner, "norm") and getattr(inner.norm, "weight", None) is not None:
         norm_bias_params.append(inner.norm.weight)
@@ -4341,6 +4367,11 @@ def _run_e2e_group_ste_qat(
     n_layers = len(layers)
     inner: Any = getattr(q_model, "model", None) or getattr(q_model, "transformer", None)
     final_norm: Any = getattr(inner, "norm", None) if inner is not None else None
+    embed_mod: Any = getattr(inner, "embed_tokens", None) if inner is not None else None
+    if cfg.cpu_embed_tokens and embed_mod is not None and dev.type == "cuda":
+        # Keep frozen embed_tokens on host RAM (saves ~1.56 GiB VRAM on Qwen3-14B!)
+        embed_mod.to("cpu")
+        torch.cuda.empty_cache()
     shared_cb: nn.Parameter | None = getattr(q_model, "_lattice_shared_codebook", None)
     shared_gm: nn.Parameter | None = getattr(q_model, "_lattice_shared_gammas", None)
     m_cfg: Any = getattr(q_model, "config", None)
@@ -4426,6 +4457,12 @@ def _run_e2e_group_ste_qat(
                 nm = getattr(lyr, nm_attr, None)
                 if nm is not None and getattr(nm, "weight", None) is not None:
                     out_p.append(nm.weight)
+            attn_m = getattr(lyr, "self_attn", None)
+            if attn_m is not None:
+                for qk_attr in ("q_norm", "k_norm"):
+                    nm = getattr(attn_m, qk_attr, None)
+                    if nm is not None and getattr(nm, "weight", None) is not None:
+                        out_p.append(nm.weight)
         if include_final and final_norm is not None and getattr(final_norm, "weight", None) is not None:
             out_p.append(final_norm.weight)
         return out_p
@@ -5193,6 +5230,13 @@ def _run_adafactor_ste_qat(
             if nm is not None and getattr(nm, "weight", None) is not None:
                 nm.weight.requires_grad_(True)
                 norm_bias_params.append(nm.weight)
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            for qk_attr in ("q_norm", "k_norm"):
+                nm = getattr(attn_m, qk_attr, None)
+                if nm is not None and getattr(nm, "weight", None) is not None:
+                    nm.weight.requires_grad_(True)
+                    norm_bias_params.append(nm.weight)
     inner = getattr(q_model, "model", None) or getattr(q_model, "transformer", None)
     if inner is not None and hasattr(inner, "norm") and getattr(inner.norm, "weight", None) is not None:
         inner.norm.weight.requires_grad_(True)

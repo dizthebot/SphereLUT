@@ -59,6 +59,12 @@ struct HttpServerConfig {
     bool enable_jump_forward = true;
     bool enable_sparse_lm_head = true;
     bool enable_prefix_cache = false;         // opt-in zero-VRAM single-slot LCP prefix KV reuse
+
+    // SphereLUT v2.2 Qwen3 thinking-mode & reasoning_content configuration
+    bool is_qwen3 = false;
+    ThinkingMode thinking_mode = ThinkingMode::Auto;
+    int32_t default_max_think_tokens = 256;
+    bool enforce_free_chat_think_budget = false;
 };
 
 namespace http_detail {
@@ -155,16 +161,197 @@ struct CompletionReq {
     SamplingParams sampling{};
     bool stream = false;
 
-    // SphereLUT v2/v2.1 OpenAI response_format + CRANE + regex + tools + stop fields
+    // SphereLUT v2/v2.1/v2.2 OpenAI response_format + CRANE + regex + tools + stop + thinking fields
     bool has_grammar = false;
     bool has_response_format_constraint = false;
     bool parallel_tool_calls = true;
+    bool has_enable_thinking = false;
+    bool enable_thinking = false;
+    bool has_explicit_crane = false;
+    bool has_explicit_max_think_tokens = false;
     GrammarConfig grammar_cfg{};
     std::vector<std::string> tool_defs;
     std::vector<std::string> stop_strings;
 };
 
 struct SseDisconnect {};
+
+inline const char* thinking_mode_str(ThinkingMode m) {
+    switch (m) {
+        case ThinkingMode::On: return "on";
+        case ThinkingMode::Off: return "off";
+        default: return "auto";
+    }
+}
+
+// Incremental UTF-8-safe SSE splitter for Qwen3 <think>...</think> -> (reasoning_content, content).
+// Guaranteed identical to non-streaming split_qwen3_think_block().
+class Qwen3StreamThinkParser {
+public:
+    enum class State : uint8_t {
+        Start = 0,
+        InThinkLeadingNl = 1,
+        InThink = 2,
+        InPostThinkLeadingNl = 3,
+        InContent = 4,
+        Suppressed = 5,
+    };
+
+    Qwen3StreamThinkParser(
+        bool assume_started_in_think,
+        bool auto_tools,
+        bool suppress_content_after_think,
+        std::function<void(std::string_view)> emit_reasoning,
+        std::function<void(std::string_view)> emit_content
+    )
+        : assume_started_in_think_(assume_started_in_think),
+          auto_tools_(auto_tools),
+          suppress_content_after_think_(suppress_content_after_think),
+          emit_reasoning_(std::move(emit_reasoning)),
+          emit_content_(std::move(emit_content)) {}
+
+    bool saw_close_think() const { return saw_close_think_; }
+    bool suppressed() const { return state_ == State::Suppressed; }
+
+    void suppress_now() {
+        if (state_ == State::Suppressed) return;
+        if (state_ == State::InContent && !buf_.empty()) {
+            size_t tc = buf_.find("<tool_call>");
+            std::string_view pre = (tc != std::string::npos)
+                ? std::string_view(buf_).substr(0, tc)
+                : std::string_view(buf_);
+            while (!pre.empty() && (pre.back() == '\n' || pre.back() == '\r' || pre.back() == ' ')) {
+                pre.remove_suffix(1);
+            }
+            if (!pre.empty()) emit_content_(pre);
+        }
+        buf_.clear();
+        state_ = State::Suppressed;
+    }
+
+    void push(std::string_view chunk) {
+        if (state_ == State::Suppressed || chunk.empty()) return;
+        buf_.append(chunk.data(), chunk.size());
+        drain(false);
+    }
+
+    void finish() {
+        if (state_ == State::Suppressed) return;
+        drain(true);
+    }
+
+private:
+    static constexpr std::string_view kOpen = "<think>";
+    static constexpr std::string_view kClose = "</think>";
+    static constexpr std::string_view kToolOpen = "<tool_call>";
+
+    void drain(bool is_final) {
+        while (state_ != State::Suppressed) {
+            if (state_ == State::Start) {
+                if (buf_.empty()) return;
+                size_t cmp_n = std::min(buf_.size(), kOpen.size());
+                if (std::string_view(buf_).substr(0, cmp_n) == kOpen.substr(0, cmp_n)) {
+                    if (buf_.size() < kOpen.size()) {
+                        if (!is_final) return;
+                        state_ = assume_started_in_think_ ? State::InThink : State::InContent;
+                        continue;
+                    }
+                    buf_.erase(0, kOpen.size());
+                    state_ = State::InThinkLeadingNl;
+                    continue;
+                }
+                state_ = assume_started_in_think_ ? State::InThink : State::InContent;
+                continue;
+            }
+            if (state_ == State::InThinkLeadingNl) {
+                size_t pos = 0;
+                while (pos < buf_.size() && buf_[pos] == '\n') ++pos;
+                buf_.erase(0, pos);
+                if (buf_.empty()) return;
+                state_ = State::InThink;
+                continue;
+            }
+            if (state_ == State::InThink) {
+                size_t ct = buf_.find(kClose);
+                if (ct != std::string::npos) {
+                    std::string_view pre(buf_.data(), ct);
+                    while (!pre.empty() && pre.back() == '\n') pre.remove_suffix(1);
+                    if (!pre.empty()) emit_reasoning_(pre);
+                    buf_.erase(0, ct + kClose.size());
+                    saw_close_think_ = true;
+                    if (suppress_content_after_think_) {
+                        buf_.clear();
+                        state_ = State::Suppressed;
+                        return;
+                    }
+                    state_ = State::InPostThinkLeadingNl;
+                    continue;
+                }
+                if (is_final) {
+                    if (!buf_.empty()) {
+                        emit_reasoning_(buf_);
+                        buf_.clear();
+                    }
+                    return;
+                }
+                constexpr size_t kCloseHold = 7;
+                if (buf_.size() <= kCloseHold) return;
+                size_t safe = buf_.size() - kCloseHold;
+                while (safe > 0 && buf_[safe - 1] == '\n') --safe;
+                safe = utf8_safe_prefix_len(buf_, safe);
+                if (safe > 0) {
+                    emit_reasoning_(std::string_view(buf_).substr(0, safe));
+                    buf_.erase(0, safe);
+                }
+                return;
+            }
+            if (state_ == State::InPostThinkLeadingNl) {
+                size_t pos = 0;
+                while (pos < buf_.size() && buf_[pos] == '\n') ++pos;
+                buf_.erase(0, pos);
+                if (buf_.empty()) return;
+                state_ = State::InContent;
+                continue;
+            }
+            if (state_ == State::InContent) {
+                if (auto_tools_) {
+                    size_t tc = buf_.find(kToolOpen);
+                    if (tc != std::string::npos) {
+                        std::string_view pre(buf_.data(), tc);
+                        if (!pre.empty()) emit_content_(pre);
+                        buf_.clear();
+                        state_ = State::Suppressed;
+                        return;
+                    }
+                }
+                if (is_final) {
+                    if (!buf_.empty()) {
+                        emit_content_(buf_);
+                        buf_.clear();
+                    }
+                    return;
+                }
+                const size_t hold = auto_tools_ ? 10u : 0u;
+                if (buf_.size() <= hold) return;
+                size_t safe = utf8_safe_prefix_len(buf_, buf_.size() - hold);
+                if (safe > 0) {
+                    emit_content_(std::string_view(buf_).substr(0, safe));
+                    buf_.erase(0, safe);
+                }
+                return;
+            }
+        }
+    }
+
+    bool assume_started_in_think_ = false;
+    bool auto_tools_ = false;
+    bool suppress_content_after_think_ = false;
+    bool saw_close_think_ = false;
+    State state_ = State::Start;
+    std::string buf_;
+    std::function<void(std::string_view)> emit_reasoning_;
+    std::function<void(std::string_view)> emit_content_;
+};
 
 inline std::pair<std::string, std::string> parse_tool_call_name_and_args(std::string_view tool_json) {
     JsonValue obj = grammar_detail::parse_json_strict(tool_json);
@@ -227,6 +414,13 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
                     throw GrammarCompileError("messages[].content must be a string or null");
                 }
             }
+            if (const auto* rcv = item.find("reasoning_content")) {
+                if (rcv->kind == JsonValue::Kind::String) {
+                    msg.reasoning_content = rcv->str_val;
+                } else if (rcv->kind != JsonValue::Kind::Null) {
+                    throw GrammarCompileError("messages[].reasoning_content must be a string or null");
+                }
+            }
             if (const auto* tcid = item.find("tool_call_id"); tcid && tcid->kind == JsonValue::Kind::String) {
                 msg.tool_call_id = tcid->str_val;
             }
@@ -273,10 +467,10 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
         }
     }
     if (const auto* mt = root.find("max_tokens"); mt && mt->kind == JsonValue::Kind::Number) {
-        req.max_tokens = std::clamp<int>(static_cast<int>(mt->num_val), 1, 8192);
+        req.max_tokens = std::clamp<int>(static_cast<int>(mt->num_val), 1, 32768);
     }
     if (const auto* mt2 = root.find("max_completion_tokens"); mt2 && mt2->kind == JsonValue::Kind::Number) {
-        req.max_tokens = std::clamp<int>(static_cast<int>(mt2->num_val), 1, 8192);
+        req.max_tokens = std::clamp<int>(static_cast<int>(mt2->num_val), 1, 32768);
     }
     if (const auto* tv = root.find("temperature"); tv && tv->kind == JsonValue::Kind::Number) {
         req.sampling.temperature = static_cast<float>(tv->num_val);
@@ -299,11 +493,28 @@ inline CompletionReq parse_openai_request(std::string_view body, bool is_chat) {
     if (const auto* stv = root.find("stream"); stv && stv->kind == JsonValue::Kind::Bool) {
         req.stream = stv->bool_val;
     }
+    if (const auto* et = root.find("enable_thinking"); et && et->kind != JsonValue::Kind::Null) {
+        if (et->kind != JsonValue::Kind::Bool) {
+            throw GrammarCompileError("enable_thinking must be a boolean");
+        }
+        req.has_enable_thinking = true;
+        req.enable_thinking = et->bool_val;
+    } else if (const auto* ctk = root.find("chat_template_kwargs"); ctk && ctk->kind == JsonValue::Kind::Object) {
+        if (const auto* et2 = ctk->find("enable_thinking"); et2 && et2->kind != JsonValue::Kind::Null) {
+            if (et2->kind != JsonValue::Kind::Bool) {
+                throw GrammarCompileError("chat_template_kwargs.enable_thinking must be a boolean");
+            }
+            req.has_enable_thinking = true;
+            req.enable_thinking = et2->bool_val;
+        }
+    }
     if (const auto* cr = root.find("crane"); cr && cr->kind == JsonValue::Kind::Bool) {
+        req.has_explicit_crane = true;
         req.grammar_cfg.crane = cr->bool_val;
     }
     if (const auto* mtt = root.find("max_think_tokens"); mtt && mtt->kind == JsonValue::Kind::Number) {
-        req.grammar_cfg.max_think_tokens = std::clamp<int32_t>(static_cast<int32_t>(mtt->num_val), 0, 4096);
+        req.has_explicit_max_think_tokens = true;
+        req.grammar_cfg.max_think_tokens = std::clamp<int32_t>(static_cast<int32_t>(mtt->num_val), 0, 16384);
     }
     if (const auto* ptc = root.find("parallel_tool_calls"); ptc && ptc->kind != JsonValue::Kind::Null) {
         if (ptc->kind != JsonValue::Kind::Bool) {
@@ -516,7 +727,9 @@ inline void run_openai_http_server(
                    << "\",\"backend\":\"" << http_detail::json_esc(cfg.backend_name)
                    << "\",\"kv_mode\":\"" << http_detail::json_esc(cfg.kv_mode)
                    << "\",\"head_mode\":\"" << http_detail::json_esc(cfg.head_mode)
-                   << "\",\"prefix_cache\":" << (cfg.enable_prefix_cache ? "true" : "false") << "}";
+                   << "\",\"prefix_cache\":" << (cfg.enable_prefix_cache ? "true" : "false")
+                   << ",\"is_qwen3\":" << (cfg.is_qwen3 ? "true" : "false")
+                   << ",\"thinking_mode\":\"" << http_detail::thinking_mode_str(cfg.thinking_mode) << "\"}";
                 http_detail::send_json_response(cli, 200, "OK", js.str());
                 close_socket(cli);
                 continue;
@@ -538,8 +751,45 @@ inline void run_openai_http_server(
                 bool is_chat = (path == "/v1/chat/completions");
                 http_detail::CompletionReq req;
                 CompiledGrammar compiled_grammar;
+                bool thinking_on = false;
                 try {
                     req = http_detail::parse_openai_request(body, is_chat);
+                    if (!req.has_explicit_max_think_tokens) {
+                        req.grammar_cfg.max_think_tokens = cfg.default_max_think_tokens;
+                    }
+                    const bool has_tools_or_rf = req.has_response_format_constraint
+                        || !req.tool_defs.empty()
+                        || req.grammar_cfg.tool_mode != ToolMode::None;
+                    if (is_chat && cfg.is_qwen3) {
+                        if (req.has_enable_thinking) {
+                            thinking_on = req.enable_thinking;
+                        } else if (req.has_explicit_crane) {
+                            thinking_on = req.grammar_cfg.crane;
+                        } else if (cfg.thinking_mode == ThinkingMode::On) {
+                            thinking_on = true;
+                        } else if (cfg.thinking_mode == ThinkingMode::Off) {
+                            thinking_on = false;
+                        } else {
+                            // ThinkingMode::Auto: thinking-ON for free chat, OFF for tools / response_format
+                            thinking_on = !has_tools_or_rf;
+                        }
+
+                        if (thinking_on) {
+                            if (has_tools_or_rf) {
+                                req.grammar_cfg.crane = true;
+                                req.has_grammar = true;
+                            } else if ((req.has_explicit_crane && req.grammar_cfg.crane)
+                                       || req.has_explicit_max_think_tokens
+                                       || cfg.enforce_free_chat_think_budget) {
+                                req.grammar_cfg.crane = true;
+                                req.has_grammar = true;
+                            }
+                        } else {
+                            req.grammar_cfg.crane = false;
+                        }
+                    } else if (req.has_explicit_crane && req.grammar_cfg.crane && !req.has_grammar) {
+                        req.has_grammar = true;
+                    }
                     if (req.has_grammar) {
                         compiled_grammar = CompiledGrammar::compile(tokenizer, req.grammar_cfg);
                     }
@@ -554,9 +804,12 @@ inline void run_openai_http_server(
 
                 std::string full_prompt;
                 if (is_chat) {
+                    ChatTemplateOptions ct_opts;
+                    ct_opts.is_qwen3 = cfg.is_qwen3;
+                    ct_opts.enable_thinking = thinking_on;
                     full_prompt = !req.tool_defs.empty()
-                        ? tokenizer.format_chatml_with_tools(req.messages, req.tool_defs, true)
-                        : tokenizer.format_chatml(req.messages, true);
+                        ? tokenizer.format_chatml_with_tools(req.messages, req.tool_defs, true, ct_opts)
+                        : tokenizer.format_chatml(req.messages, true, ct_opts);
                 } else {
                     full_prompt = req.prompt;
                 }
@@ -632,6 +885,20 @@ inline void run_openai_http_server(
                         bool saw_close_think = !req.grammar_cfg.crane;
                         int streamed_tool_idx = 0;
 
+                        const bool qwen3_split_think = is_chat && cfg.is_qwen3 && thinking_on;
+
+                        auto emit_sse_reasoning = [&](std::string_view piece) {
+                            if (piece.empty()) return;
+                            std::ostringstream ch;
+                            ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                               << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                               << "\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\""
+                               << http_detail::json_esc(piece) << "\"},\"finish_reason\":null}]}\n\n";
+                            if (!http_detail::send_str(cli, ch.str())) {
+                                throw http_detail::SseDisconnect{};
+                            }
+                        };
+
                         auto emit_sse_content = [&](std::string_view piece) {
                             if (piece.empty()) return;
                             std::ostringstream ch;
@@ -652,11 +919,57 @@ inline void run_openai_http_server(
                             streamed_bytes += piece.size();
                         };
 
+                        const bool qwen3_suppress_after_think = req.has_grammar
+                            && (req.grammar_cfg.tool_mode == ToolMode::Required
+                                || req.grammar_cfg.tool_mode == ToolMode::Named);
+                        http_detail::Qwen3StreamThinkParser q3_parser(
+                            /*assume_started_in_think=*/req.grammar_cfg.crane,
+                            /*auto_tools=*/auto_tools,
+                            /*suppress_content_after_think=*/qwen3_suppress_after_think,
+                            emit_sse_reasoning,
+                            emit_sse_content);
+                        std::string q3_stop_buf;
+                        size_t q3_fed_raw_bytes = 0;
+
                         try {
                             auto res = decoder_v2.generate(
                                 prompt_ids,
                                 req.max_tokens,
                                 [&](int32_t tid) {
+                                    if (qwen3_split_think) {
+                                        if (suppress_content_stream || q3_parser.suppressed()) return;
+                                        if (req.has_grammar && req.grammar_cfg.tool_mode == ToolMode::Auto
+                                            && tokenizer.tool_call_open_id() >= 0 && tid == tokenizer.tool_call_open_id()
+                                            && q3_parser.saw_close_think()) {
+                                            if (!q3_stop_buf.empty()) {
+                                                q3_parser.push(q3_stop_buf);
+                                                q3_fed_raw_bytes += q3_stop_buf.size();
+                                                q3_stop_buf.clear();
+                                            }
+                                            q3_parser.suppress_now();
+                                            suppress_content_stream = true;
+                                            return;
+                                        }
+                                        std::string delta = sdec.push(tid);
+                                        if (delta.empty()) return;
+                                        if (stop_holdback == 0) {
+                                            q3_parser.push(delta);
+                                            q3_fed_raw_bytes += delta.size();
+                                        } else {
+                                            q3_stop_buf += delta;
+                                            if (q3_stop_buf.size() > stop_holdback) {
+                                                size_t safe_n = utf8_safe_prefix_len(
+                                                    q3_stop_buf, q3_stop_buf.size() - stop_holdback);
+                                                if (safe_n > 0) {
+                                                    q3_parser.push(std::string_view(q3_stop_buf).substr(0, safe_n));
+                                                    q3_fed_raw_bytes += safe_n;
+                                                    q3_stop_buf.erase(0, safe_n);
+                                                }
+                                            }
+                                        }
+                                        if (q3_parser.suppressed()) suppress_content_stream = true;
+                                        return;
+                                    }
                                     if (suppress_content_stream) return;
                                     if (req.has_grammar && req.grammar_cfg.tool_mode == ToolMode::Auto
                                         && tokenizer.tool_call_open_id() >= 0 && tid == tokenizer.tool_call_open_id()
@@ -703,13 +1016,25 @@ inline void run_openai_http_server(
                                     }
                                 },
                                 [&](const std::string& tool_json) {
-                                    if (!suppress_content_stream && !pending_buf.empty()) {
-                                        std::string pre = http_detail::strip_emitted_tool_call_suffix(
-                                            pending_buf, req.grammar_cfg.crane && !saw_close_think);
-                                        if (!pre.empty()) emit_sse_content(pre);
-                                        pending_buf.clear();
+                                    if (qwen3_split_think) {
+                                        if (!suppress_content_stream && !q3_parser.suppressed()) {
+                                            if (!q3_stop_buf.empty()) {
+                                                q3_parser.push(q3_stop_buf);
+                                                q3_fed_raw_bytes += q3_stop_buf.size();
+                                                q3_stop_buf.clear();
+                                            }
+                                            q3_parser.suppress_now();
+                                        }
+                                        suppress_content_stream = true;
+                                    } else {
+                                        if (!suppress_content_stream && !pending_buf.empty()) {
+                                            std::string pre = http_detail::strip_emitted_tool_call_suffix(
+                                                pending_buf, req.grammar_cfg.crane && !saw_close_think);
+                                            if (!pre.empty()) emit_sse_content(pre);
+                                            pending_buf.clear();
+                                        }
+                                        suppress_content_stream = true;
                                     }
-                                    suppress_content_stream = true;
                                     auto [fn_name, fn_args] = http_detail::parse_tool_call_name_and_args(tool_json);
                                     std::string call_id = "call_" + std::to_string(cid) + "_" + std::to_string(streamed_tool_idx);
                                     std::ostringstream ch;
@@ -726,7 +1051,14 @@ inline void run_openai_http_server(
                                     }
                                 });
 
-                            if (!suppress_content_stream && res.decoded_text.size() > streamed_bytes) {
+                            if (qwen3_split_think) {
+                                if (!suppress_content_stream && !q3_parser.suppressed()) {
+                                    if (res.decoded_text.size() > q3_fed_raw_bytes) {
+                                        q3_parser.push(std::string_view(res.decoded_text).substr(q3_fed_raw_bytes));
+                                    }
+                                    q3_parser.finish();
+                                }
+                            } else if (!suppress_content_stream && res.decoded_text.size() > streamed_bytes) {
                                 emit_sse_content(std::string_view(res.decoded_text).substr(streamed_bytes));
                             }
 
@@ -766,9 +1098,19 @@ inline void run_openai_http_server(
                         js << std::fixed << std::setprecision(2);
                         if (is_chat) {
                             const bool emit_tool_calls = !res.completed_tool_jsons.empty() && !res.truncated_mid_tool_call;
-                            std::string msg_content = emit_tool_calls
-                                ? http_detail::strip_emitted_tool_call_suffix(res.decoded_text, req.grammar_cfg.crane)
-                                : res.decoded_text;
+                            std::string msg_reasoning;
+                            std::string msg_content;
+                            if (cfg.is_qwen3 && thinking_on) {
+                                auto sp = split_qwen3_think_block(res.decoded_text, req.grammar_cfg.crane);
+                                msg_reasoning = std::move(sp.reasoning);
+                                msg_content = emit_tool_calls
+                                    ? http_detail::strip_emitted_tool_call_suffix(sp.content, false)
+                                    : std::move(sp.content);
+                            } else {
+                                msg_content = emit_tool_calls
+                                    ? http_detail::strip_emitted_tool_call_suffix(res.decoded_text, req.grammar_cfg.crane)
+                                    : res.decoded_text;
+                            }
 
                             js << "{\"id\":\"" << comp_id << "\",\"object\":\"chat.completion\",\"created\":" << created
                                << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","
@@ -777,6 +1119,9 @@ inline void run_openai_http_server(
                                 js << "null";
                             } else {
                                 js << "\"" << http_detail::json_esc(msg_content) << "\"";
+                            }
+                            if (!msg_reasoning.empty()) {
+                                js << ",\"reasoning_content\":\"" << http_detail::json_esc(msg_reasoning) << "\"";
                             }
                             if (emit_tool_calls) {
                                 js << ",\"tool_calls\":[";
@@ -803,7 +1148,9 @@ inline void run_openai_http_server(
                                << ",\"draft_proposed\":" << res.stats.draft_tokens_proposed
                                << ",\"kv_prefix_reused_tokens\":" << res.stats.kv_prefix_reused_tokens
                                << ",\"tool_calls_emitted\":" << res.stats.tool_calls_emitted
+                               << ",\"crane_think_tokens\":" << res.stats.crane_think_tokens
                                << ",\"crane_forced_cutoff\":" << (res.stats.crane_forced_cutoff ? "true" : "false")
+                               << ",\"thinking_enabled\":" << (thinking_on ? "true" : "false")
                                << "}}";
                         } else {
                             js << "{\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":" << created
@@ -845,6 +1192,39 @@ inline void run_openai_http_server(
                     http_detail::send_sse_headers(cli);
                     std::string finish_reason = "length";
                     int generated_n = 0;
+                    const bool qwen3_split_v1 = is_chat && cfg.is_qwen3 && thinking_on;
+                    bool sse_disconnected = false;
+                    auto emit_v1_reasoning = [&](std::string_view piece) {
+                        if (piece.empty() || sse_disconnected) return;
+                        std::ostringstream ch;
+                        ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                           << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                           << "\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\""
+                           << http_detail::json_esc(piece) << "\"},\"finish_reason\":null}]}\n\n";
+                        if (!http_detail::send_str(cli, ch.str())) sse_disconnected = true;
+                    };
+                    auto emit_v1_content = [&](std::string_view piece) {
+                        if (piece.empty() || sse_disconnected) return;
+                        std::ostringstream ch;
+                        if (is_chat) {
+                            ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                               << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                               << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                               << http_detail::json_esc(piece) << "\"},\"finish_reason\":null}]}\n\n";
+                        } else {
+                            ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
+                               << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
+                               << "\",\"choices\":[{\"index\":0,\"text\":\""
+                               << http_detail::json_esc(piece) << "\",\"finish_reason\":null}]}\n\n";
+                        }
+                        if (!http_detail::send_str(cli, ch.str())) sse_disconnected = true;
+                    };
+                    http_detail::Qwen3StreamThinkParser q3_v1(
+                        /*assume_started_in_think=*/false,
+                        /*auto_tools=*/false,
+                        /*suppress_content_after_think=*/false,
+                        emit_v1_reasoning,
+                        emit_v1_content);
                     for (int step = 0; step < req.max_tokens; ++step) {
                         if (step > 0) {
                             if (req.sampling.is_pure_greedy()) {
@@ -862,36 +1242,22 @@ inline void run_openai_http_server(
                         history.push_back(next_tok);
                         std::string delta = decoder.push(next_tok);
                         if (!delta.empty()) {
-                            std::ostringstream ch;
-                            if (is_chat) {
-                                ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
-                                   << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                   << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                   << http_detail::json_esc(delta) << "\"},\"finish_reason\":null}]}\n\n";
+                            if (qwen3_split_v1) {
+                                q3_v1.push(delta);
                             } else {
-                                ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
-                                   << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                                   << "\",\"choices\":[{\"index\":0,\"text\":\""
-                                   << http_detail::json_esc(delta) << "\",\"finish_reason\":null}]}\n\n";
+                                emit_v1_content(delta);
                             }
-                            if (!http_detail::send_str(cli, ch.str())) break;
+                            if (sse_disconnected) break;
                         }
                     }
                     std::string rem = decoder.flush();
-                    if (!rem.empty()) {
-                        std::ostringstream ch;
-                        if (is_chat) {
-                            ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
-                               << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                               << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                               << http_detail::json_esc(rem) << "\"},\"finish_reason\":null}]}\n\n";
-                        } else {
-                            ch << "data: {\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":"
-                               << created << ",\"model\":\"" << http_detail::json_esc(cfg.model_id)
-                               << "\",\"choices\":[{\"index\":0,\"text\":\""
-                               << http_detail::json_esc(rem) << "\",\"finish_reason\":null}]}\n\n";
+                    if (!sse_disconnected) {
+                        if (qwen3_split_v1) {
+                            if (!rem.empty()) q3_v1.push(rem);
+                            q3_v1.finish();
+                        } else if (!rem.empty()) {
+                            emit_v1_content(rem);
                         }
-                        (void)http_detail::send_str(cli, ch.str());
                     }
                     std::ostringstream done;
                     if (is_chat) {
@@ -935,14 +1301,27 @@ inline void run_openai_http_server(
                     std::ostringstream js;
                     js << std::fixed << std::setprecision(2);
                     if (is_chat) {
+                        std::string msg_reasoning;
+                        std::string msg_content = out_text;
+                        if (cfg.is_qwen3 && thinking_on) {
+                            auto sp = split_qwen3_think_block(out_text, false);
+                            msg_reasoning = std::move(sp.reasoning);
+                            msg_content = std::move(sp.content);
+                        }
                         js << "{\"id\":\"" << comp_id << "\",\"object\":\"chat.completion\",\"created\":" << created
                            << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","
                            << "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
-                           << http_detail::json_esc(out_text) << "\"},\"finish_reason\":\"" << finish_reason << "\"}],"
+                           << http_detail::json_esc(msg_content) << "\"";
+                        if (!msg_reasoning.empty()) {
+                            js << ",\"reasoning_content\":\"" << http_detail::json_esc(msg_reasoning) << "\"";
+                        }
+                        js << "},\"finish_reason\":\"" << finish_reason << "\"}],"
                            << "\"usage\":{\"prompt_tokens\":" << prompt_ids.size()
                            << ",\"completion_tokens\":" << generated_n
                            << ",\"total_tokens\":" << (prompt_ids.size() + generated_n) << "},"
-                           << "\"timings\":{\"total_ms\":" << total_ms << ",\"kv_prefix_reused_tokens\":0}}";
+                           << "\"timings\":{\"total_ms\":" << total_ms
+                           << ",\"kv_prefix_reused_tokens\":0,\"thinking_enabled\":"
+                           << (thinking_on ? "true" : "false") << "}}";
                     } else {
                         js << "{\"id\":\"" << comp_id << "\",\"object\":\"text_completion\",\"created\":" << created
                            << ",\"model\":\"" << http_detail::json_esc(cfg.model_id) << "\","

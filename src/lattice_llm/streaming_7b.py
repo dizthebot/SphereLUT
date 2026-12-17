@@ -49,8 +49,10 @@ from lattice_llm.quantizers import (
 )
 from lattice_llm.rotations import (
     _get_transformer_parts,
+    block_fwht_last,
     fwht_last,
     kronecker_hadamard_last,
+    mlp_fwht_block_size,
     paley_h12,
     paley_h20,
     paley_h28,
@@ -88,12 +90,50 @@ def _get_cached_paley_t(n: int, device: torch.device) -> torch.Tensor:
     return mat
 
 
+def fast_mlp_block_hadamard(
+    x: torch.Tensor,
+    signs: torch.Tensor | None = None,
+    block_size: int | None = None,
+    max_block: int = 512,
+    inverse: bool = False,
+) -> torch.Tensor:
+    """GPU-cached VRAM-bounded exact block-FWHT `(I_{d/B} x H_B)` for all Qwen2.5 & Qwen3 MLP dims.
+
+    Matches `rotations.block_fwht_last` and CUDA/CPU `swiglu_fwht_mlp_kernel` (`smem[512]`) to < 1e-6 FP32
+    across all intermediate sizes (3072, 4864, 6144, 9728, 11008, 12288, 17408, 18944, 25600, power-of-2).
+    """
+    d = int(x.shape[-1])
+    blk = int(block_size) if (block_size is not None and block_size > 0) else mlp_fwht_block_size(d, max_block=max_block)
+    if blk <= 0 or (blk & (blk - 1)) != 0 or d % blk != 0:
+        return block_fwht_last(x, signs=signs, block_size=block_size, max_block=max_block, inverse=inverse)
+
+    orig_shape = x.shape
+    orig_dtype = x.dtype
+    n_grp = d // blk
+    x_2d = x.reshape(-1, d)
+    n_tok = int(x_2d.shape[0])
+    h_mat = _get_cached_hadamard(blk, x.device)
+    s_vec = signs.to(device=x.device, dtype=torch.float32) if signs is not None else None
+    out_2d = torch.empty_like(x_2d)
+    tok_chunk = 1024
+    for t0 in range(0, n_tok, tok_chunk):
+        t1 = min(t0 + tok_chunk, n_tok)
+        yc = x_2d[t0:t1].to(torch.float32)
+        if s_vec is not None and not inverse:
+            yc = yc * s_vec
+        yc = torch.matmul(yc.reshape(-1, n_grp, blk), h_mat).reshape(t1 - t0, d)
+        if s_vec is not None and inverse:
+            yc = yc * s_vec
+        out_2d[t0:t1] = yc.to(dtype=orig_dtype)
+    return out_2d.reshape(orig_shape)
+
+
 def fast_kronecker_hadamard(
     x: torch.Tensor,
     signs: torch.Tensor | None = None,
     inverse: bool = False,
 ) -> torch.Tensor:
-    """GPU-cached exact Kronecker-Hadamard transform supporting 3584 (H_28 x H_128) & 18944 (I_37 x H_512)."""
+    """GPU-cached exact Kronecker-Hadamard transform (incl. H_28 x H_128 for 3584, H_20 x H_256 for 5120, H_20 x H_128 for 2560)."""
     d = int(x.shape[-1])
     if inverse:
         return kronecker_hadamard_last(x, signs, inverse=True)
@@ -101,26 +141,12 @@ def fast_kronecker_hadamard(
     orig_shape = x.shape
     orig_dtype = x.dtype
 
-    # Fast VRAM-bounded BLAS3 path for huge MLP dims (18944 = 37x512, 11008 = 43x256):
+    # Fast VRAM-bounded BLAS3 path for huge MLP dims (18944 = 37x512, 11008 = 43x256, 9728 = 19x512, 17408 = 34x512):
     # Chunked matmul against cached H_512 / H_256 uses <= 75 MiB peak (vs 3.4 GiB butterfly cat!)
     # and runs 15x faster on Tensor Cores while matching fwht_last to < 1e-6 FP32.
-    if d in (18944, 11008):
-        blk = 512 if d == 18944 else 256
-        n_grp = d // blk
-        x_2d = x.reshape(-1, d)
-        n_tok = int(x_2d.shape[0])
-        h_mat = _get_cached_hadamard(blk, x.device)
-        s_vec = signs.to(device=x.device, dtype=torch.float32) if signs is not None else None
-        out_2d = torch.empty_like(x_2d)
-        tok_chunk = 1024
-        for t0 in range(0, n_tok, tok_chunk):
-            t1 = min(t0 + tok_chunk, n_tok)
-            yc = x_2d[t0:t1].to(torch.float32)
-            if s_vec is not None:
-                yc = yc * s_vec
-            yc = torch.matmul(yc.reshape(-1, n_grp, blk), h_mat).reshape(t1 - t0, d)
-            out_2d[t0:t1] = yc.to(dtype=orig_dtype)
-        return out_2d.reshape(orig_shape)
+    if d in (18944, 11008, 4864, 9728):
+        blk = mlp_fwht_block_size(d, max_block=512)
+        return fast_mlp_block_hadamard(x, signs=signs, block_size=blk, inverse=False)
 
     y = x.to(torch.float32) if orig_dtype in (torch.float16, torch.bfloat16) else x
     if signs is not None:
@@ -128,6 +154,16 @@ def fast_kronecker_hadamard(
 
     if d & (d - 1) == 0:
         out = fwht_last(y)
+    elif d == 5120:
+        # Exact Paley-I H_20 (x) H_256 (Qwen3-14B / 32B residual R_1)
+        h20_t = _get_cached_paley_t(20, y.device).to(dtype=y.dtype)
+        z = fwht_last(y.reshape(-1, 20, 256))
+        out = torch.matmul(z.transpose(1, 2), h20_t).transpose(1, 2).reshape(orig_shape)
+    elif d == 2560:
+        # Exact Paley-I H_20 (x) H_128 (Qwen3-4B residual R_1)
+        h20_t = _get_cached_paley_t(20, y.device).to(dtype=y.dtype)
+        z = fwht_last(y.reshape(-1, 20, 128))
+        out = torch.matmul(z.transpose(1, 2), h20_t).transpose(1, 2).reshape(orig_shape)
     elif d == 3584:
         # Exact Paley-I H_28 (x) H_128
         h28_t = _get_cached_paley_t(28, y.device).to(dtype=y.dtype)
@@ -1012,7 +1048,7 @@ def optimize_cayley_rotations_streamed(
                 def _pre(_m: nn.Module, ins: tuple[Any, ...]) -> Any:
                     x0 = ins[0]
                     if apply_mlp_rot:
-                        x_rot = fast_kronecker_hadamard(x0, signs_mlp_dev)
+                        x_rot = fast_mlp_block_hadamard(x0, signs_mlp_dev)
                         cap[k] = x_rot.detach().reshape(-1, x_rot.shape[-1]).to(dtype=act_dtype).cpu()
                         return (x_rot, *ins[1:])
                     cap[k] = x0.detach().reshape(-1, x0.shape[-1]).to(dtype=act_dtype).cpu()
@@ -1456,7 +1492,7 @@ def streamed_block_ldlq_quantize_model(
     signs_mlp_dev = signs_mlp.to(device=dev, dtype=torch.float32)
 
     def _down_rot(x_in: torch.Tensor) -> torch.Tensor:
-        return fast_kronecker_hadamard(x_in, signs_mlp_dev.to(device=x_in.device))
+        return fast_mlp_block_hadamard(x_in, signs_mlp_dev.to(device=x_in.device))
 
     # Embed calibration sequences once on GPU -> store activations in DDR5 CPU RAM (~448 MiB for 7B!)
     act_dtype = embed.weight.dtype
@@ -2684,11 +2720,20 @@ def save_packed_checkpoint(
     bpd_code = 0.0
     bpd_scale = 0.0
 
+    qk_norm_layers = 0
     for l_idx, layer in enumerate(layers):
         for nm_attr in ("input_layernorm", "post_attention_layernorm"):
             nm = getattr(layer, nm_attr, None)
             if nm is not None and getattr(nm, "weight", None) is not None:
                 tensors[f"layers.{l_idx}.{nm_attr}.weight"] = nm.weight.detach().cpu().to(torch.float32).contiguous()
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            qn = getattr(attn_m, "q_norm", None)
+            kn = getattr(attn_m, "k_norm", None)
+            if qn is not None and getattr(qn, "weight", None) is not None and kn is not None and getattr(kn, "weight", None) is not None:
+                tensors[f"layers.{l_idx}.self_attn.q_norm.weight"] = qn.weight.detach().cpu().to(torch.float32).contiguous()
+                tensors[f"layers.{l_idx}.self_attn.k_norm.weight"] = kn.weight.detach().cpu().to(torch.float32).contiguous()
+                qk_norm_layers += 1
         for cname in ("self_attn", "mlp"):
             cont = getattr(layer, cname, None)
             if cont is None:
@@ -2767,7 +2812,16 @@ def save_packed_checkpoint(
         ls_hooks.append(lyr.register_forward_hook(_ls_hk))
 
     try:
-        out_p = q_model(input_ids=parity_ids, use_cache=False)
+        emb_dev = embed.weight.device
+        if emb_dev != dev:
+            inner_m: Any = getattr(q_model, "model", None) or getattr(q_model, "transformer", None)
+            if inner_m is not None:
+                inp_emb = embed(parity_ids.to(emb_dev)).to(device=dev)
+                out_p = q_model(inputs_embeds=inp_emb, use_cache=False)
+            else:
+                out_p = q_model(input_ids=parity_ids, use_cache=False)
+        else:
+            out_p = q_model(input_ids=parity_ids, use_cache=False)
         logits_p = out_p.logits.detach()
     finally:
         for hk in l0_hooks + ls_hooks:
@@ -2817,6 +2871,22 @@ def save_packed_checkpoint(
     parity_meta_path.write_text(json.dumps(parity_meta, indent=2) + "\n", encoding="utf-8")
 
     cfg = getattr(q_model, "config", None)
+    inter_sz = int(getattr(layers[0].mlp.down_proj, "in_features", 0))
+    n_q_heads = int(getattr(cfg, "num_attention_heads", 0)) if cfg is not None else 0
+    if cfg is not None and getattr(cfg, "head_dim", None) is not None:
+        head_dim_cfg = int(cfg.head_dim)
+    elif n_q_heads > 0 and hasattr(layers[0].self_attn, "q_proj"):
+        head_dim_cfg = int(getattr(layers[0].self_attn.q_proj, "out_features", 0)) // n_q_heads
+    elif n_q_heads > 0:
+        head_dim_cfg = int(embed.weight.shape[1]) // n_q_heads
+    else:
+        head_dim_cfg = 128
+    has_qk_norm = qk_norm_layers == len(layers) and len(layers) > 0
+    model_type_cfg = str(getattr(cfg, "model_type", "qwen3" if has_qk_norm else "qwen2")) if cfg is not None else ("qwen3" if has_qk_norm else "qwen2")
+    tied_emb_cfg = bool(
+        embed.weight.shape == lm_head.weight.shape
+        and torch.equal(embed.weight.detach().cpu(), lm_head.weight.detach().cpu())
+    )
     manifest: dict[str, Any] = {
         "schema_version": "lattice_llm_packed_ckpt_v1",
         "model_id": model_id,
@@ -2833,15 +2903,19 @@ def save_packed_checkpoint(
         "bpd_scale": bpd_scale,
         "bpd_eff": round(bpd_code + bpd_scale, 5),
         "config": {
+            "model_type": model_type_cfg,
             "num_hidden_layers": len(layers),
             "hidden_size": int(embed.weight.shape[1]),
-            "intermediate_size": int(getattr(layers[0].mlp.down_proj, "in_features", 0)),
-            "num_attention_heads": int(getattr(cfg, "num_attention_heads", 0)) if cfg is not None else 0,
+            "intermediate_size": inter_sz,
+            "num_attention_heads": n_q_heads,
             "num_key_value_heads": int(getattr(cfg, "num_key_value_heads", 0)) if cfg is not None else 0,
+            "head_dim": head_dim_cfg,
             "vocab_size": int(embed.weight.shape[0]),
             "rms_norm_eps": float(getattr(cfg, "rms_norm_eps", 1e-6)) if cfg is not None else 1e-6,
             "rope_theta": float(getattr(cfg, "rope_theta", 1000000.0)) if cfg is not None else 1000000.0,
-            "tie_word_embeddings": False,
+            "has_qk_norm": has_qk_norm,
+            "mlp_fwht_block": mlp_fwht_block_size(inter_sz) if inter_sz > 0 else 512,
+            "tie_word_embeddings": tied_emb_cfg,
         },
         "rotations": {
             "quarot_seed": SEED,
@@ -2900,8 +2974,10 @@ def load_packed_checkpoint(
     shared_gm = nn.Parameter(tensors["shared_gammas"].to(device=dev, dtype=torch.float32))
     signs_mlp = tensors["signs_mlp"].to(device=dev, dtype=torch.float32)
 
+    mlp_fwht_blk_cfg = int(manifest.get("config", {}).get("mlp_fwht_block", 0) or 0) or None
+
     def _down_rot(x_in: torch.Tensor) -> torch.Tensor:
-        return fast_kronecker_hadamard(x_in, signs_mlp.to(device=x_in.device))
+        return fast_mlp_block_hadamard(x_in, signs_mlp.to(device=x_in.device), block_size=mlp_fwht_blk_cfg)
 
     group_size = int(manifest["group_size"])
     bpd_code = float(manifest["bpd_code"])
@@ -2914,6 +2990,15 @@ def load_packed_checkpoint(
             nm = getattr(layer, nm_attr, None)
             if nm is not None and k_nm in tensors:
                 nm.weight.data = tensors[k_nm].to(device=dev, dtype=nm.weight.dtype)
+        attn_m = getattr(layer, "self_attn", None)
+        if attn_m is not None:
+            for qk_attr in ("q_norm", "k_norm"):
+                k_qk = f"layers.{l_idx}.self_attn.{qk_attr}.weight"
+                if k_qk not in tensors:
+                    k_qk = f"layers.{l_idx}.{qk_attr}.weight"
+                nm = getattr(attn_m, qk_attr, None)
+                if nm is not None and k_qk in tensors:
+                    nm.weight.data = tensors[k_qk].to(device=dev, dtype=nm.weight.dtype)
         for cname in ("self_attn", "mlp"):
             cont = getattr(layer, cname, None)
             if cont is None:

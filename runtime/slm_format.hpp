@@ -50,6 +50,8 @@ static constexpr uint32_t kFlagHasKvHist = 1u << 0;
 static constexpr uint32_t kFlagHasMips = 1u << 1;
 static constexpr uint32_t kFlagExactK4Fwht = 1u << 2;
 static constexpr uint32_t kFlagCayleyR2Folded = 1u << 3;
+static constexpr uint32_t kFlagHasQkNorm = 1u << 4;
+static constexpr uint32_t kFlagTiedEmbeddings = 1u << 5;
 
 enum class Dtype : uint32_t {
     F32 = 0,
@@ -630,6 +632,56 @@ public:
     uint64_t file_size() const { return file_size_; }
     bool sha256_verified() const { return sha256_verified_; }
     std::string sha256_hex() const { return Sha256::to_hex(header_.file_sha256); }
+
+    bool has_qk_norm() const { return (header_.flags & kFlagHasQkNorm) != 0u; }
+    bool has_tied_embeddings() const { return (header_.flags & kFlagTiedEmbeddings) != 0u; }
+    uint32_t q_dim() const { return header_.num_q_heads * header_.head_dim; }
+    uint32_t kv_dim() const { return header_.num_kv_heads * header_.head_dim; }
+
+    // Lightweight zero-dep lookup of `"model_type": "<value>"` inside header_json_.
+    std::string model_type() const {
+        const std::string key = "\"model_type\"";
+        size_t pos = header_json_.find(key);
+        if (pos == std::string::npos) return {};
+        pos += key.size();
+        while (pos < header_json_.size() &&
+               (header_json_[pos] == ' ' || header_json_[pos] == '\t' ||
+                header_json_[pos] == '\r' || header_json_[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos >= header_json_.size() || header_json_[pos] != ':') return {};
+        ++pos;
+        while (pos < header_json_.size() &&
+               (header_json_[pos] == ' ' || header_json_[pos] == '\t' ||
+                header_json_[pos] == '\r' || header_json_[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos >= header_json_.size() || header_json_[pos] != '"') return {};
+        ++pos;
+        std::string out;
+        while (pos < header_json_.size() && header_json_[pos] != '"') {
+            if (header_json_[pos] == '\\' && pos + 1 < header_json_.size()) {
+                ++pos;
+            }
+            out.push_back(header_json_[pos++]);
+        }
+        return out;
+    }
+
+    bool is_qwen3() const {
+        const std::string mt = model_type();
+        return mt == "qwen3" || has_qk_norm();
+    }
+
+    std::string lm_head_tensor_name() const {
+        if (has_tensor("lm_head.weight")) return "lm_head.weight";
+        if (has_tied_embeddings() && has_tensor("embed_tokens.weight")) return "embed_tokens.weight";
+        return "lm_head.weight";
+    }
+
+    const TensorView& get_lm_head_tensor() const {
+        return get_tensor(lm_head_tensor_name());
+    }
 
     bool has_tensor(const std::string& name) const { return tensors_.find(name) != tensors_.end(); }
 

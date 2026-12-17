@@ -441,6 +441,8 @@ struct GpuPackedProj {
 struct GpuLayer {
     CUdeviceptr d_norm_attn = 0;
     CUdeviceptr d_norm_mlp = 0;
+    CUdeviceptr d_q_norm = 0;  // [head_dim] or 0 (Qwen3 per-head QK-RMSNorm)
+    CUdeviceptr d_k_norm = 0;  // [head_dim] or 0 (Qwen3 per-head QK-RMSNorm)
     CUdeviceptr d_k_bias = 0;  // [H_kv * d_h] or 0 (for kvhist20 analytical RoPE(k_bias, s))
     GpuPackedProj qkv;
     GpuPackedProj o_proj;
@@ -463,6 +465,7 @@ public:
         num_q_heads_ = static_cast<int>(hdr_.num_q_heads);
         num_kv_heads_ = static_cast<int>(hdr_.num_kv_heads);
         head_dim_ = static_cast<int>(hdr_.head_dim);
+        q_dim_ = num_q_heads_ * head_dim_;
         vocab_size_ = static_cast<int>(hdr_.vocab_size);
         d_block_ = static_cast<int>(hdr_.d_block);
         m_stages_ = static_cast<int>(hdr_.m_stages);
@@ -614,7 +617,7 @@ public:
         }
         d_signs_mlp_ = upload_tensor("signs_mlp");
         d_final_norm_ = upload_tensor("model.norm.weight");
-        d_lm_head_bf16_ = upload_tensor("lm_head.weight");
+        d_lm_head_bf16_ = upload_tensor(slm.lm_head_tensor_name());
 
         // 5. Repack & upload all layers into GPU-coalesced uint4/uint2 tiles
         auto t_rep0 = std::chrono::steady_clock::now();
@@ -624,11 +627,17 @@ public:
             std::string pfx = "L" + std::to_string(l) + ".";
             ly.d_norm_attn = upload_tensor(pfx + "norm_attn");
             ly.d_norm_mlp = upload_tensor(pfx + "norm_mlp");
+            if (slm.has_tensor(pfx + "q_norm")) {
+                ly.d_q_norm = upload_tensor(pfx + "q_norm");
+            }
+            if (slm.has_tensor(pfx + "k_norm")) {
+                ly.d_k_norm = upload_tensor(pfx + "k_norm");
+            }
             if (slm.has_tensor(pfx + "k.bias")) {
                 ly.d_k_bias = upload_tensor(pfx + "k.bias");
             }
             upload_fused_proj({pfx + "q", pfx + "k", pfx + "v"}, hidden_size_, ly.qkv);
-            upload_fused_proj({pfx + "o"}, hidden_size_, ly.o_proj);
+            upload_fused_proj({pfx + "o"}, q_dim_, ly.o_proj);
             upload_fused_proj({pfx + "gate", pfx + "up"}, hidden_size_, ly.gate_up);
             upload_fused_proj({pfx + "down"}, inter_size_, ly.down);
         }
@@ -742,14 +751,14 @@ public:
         // 8. Allocate scratch workspace (supports up to BT=128 WMMA prefill, BT=16 LUT prefill, split_k, FlashDecoding, MIPS!)
         const int BT_max = kPrefillChunkWmma;
         const int BT_lut_max = kPrefillChunkLut;
-        const int max_K = std::max(hidden_size_, inter_size_);
+        const int max_K = std::max({hidden_size_, inter_size_, q_dim_});
         const int max_M = std::max(2 * inter_size_, (num_q_heads_ + 2 * num_kv_heads_) * head_dim_);
         const int max_blocks = max_K / d_block_;
         const int max_n_grp = max_K / group_size_;
         d_h_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
         d_norm_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
         d_qkv_ = alloc_gpu(static_cast<size_t>(BT_max) * (num_q_heads_ + 2 * num_kv_heads_) * head_dim_ * sizeof(float));
-        d_attn_out_ = alloc_gpu(static_cast<size_t>(BT_max) * hidden_size_ * sizeof(float));
+        d_attn_out_ = alloc_gpu(static_cast<size_t>(BT_max) * q_dim_ * sizeof(float));
         d_gate_up_ = alloc_gpu(static_cast<size_t>(BT_max) * 2 * inter_size_ * sizeof(float));
         d_mlp_mid_ = alloc_gpu(static_cast<size_t>(BT_max) * inter_size_ * sizeof(float));
         d_x_f16_ = alloc_gpu(static_cast<size_t>(BT_max) * max_K * sizeof(uint16_t));
@@ -928,7 +937,7 @@ public:
             else if (proj_short == "k") std::memcpy(y_out, qkv.data() + q_dim, sizeof(float) * kv_dim);
             else std::memcpy(y_out, qkv.data() + q_dim + kv_dim, sizeof(float) * kv_dim);
         } else if (proj_short == "o") {
-            cu_check(cu_.cuMemcpyHtoD_v2(d_attn_out_, x_in, sizeof(float) * hidden_size_), "H2D x");
+            cu_check(cu_.cuMemcpyHtoD_v2(d_attn_out_, x_in, sizeof(float) * q_dim_), "H2D x");
             launch_gemv_single(ly0.o_proj, d_attn_out_, d_h_, 0);
             cu_check(cu_.cuMemcpyDtoHAsync_v2(y_out, d_h_, sizeof(float) * hidden_size_, stream_), "D2H o");
             cu_check(cu_.cuStreamSynchronize(stream_), "sync");
@@ -1952,7 +1961,9 @@ private:
             if (!use_kvhist20_) {
                 CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_,
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
+                void* ra[] = {&d_qkv_, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_,
                               &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kv_single_, num_q_heads_ + num_kv_heads_, 1, 1,
                                             head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_single");
@@ -1972,8 +1983,10 @@ private:
                 CUdeviceptr ksc_l = d_k_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vsc_l = d_v_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr kb_l = ly.d_k_bias;
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
 
-                void* rka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                void* rka[] = {&d_qkv_, &kb_l, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
                                &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_pos_,
                                &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_single_, num_q_heads_ + num_kv_heads_, 1, 1,
@@ -2034,7 +2047,9 @@ private:
             if (!use_kvhist20_) {
                 CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_,
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
+                void* ra[] = {&d_qkv_, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_,
                               &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kv_single_, num_q_heads_ + num_kv_heads_, 1, 1,
                                             head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_single_d");
@@ -2054,8 +2069,10 @@ private:
                 CUdeviceptr ksc_l = d_k_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vsc_l = d_v_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr kb_l = ly.d_k_bias;
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
 
-                void* rka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                void* rka[] = {&d_qkv_, &kb_l, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
                                &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_pos_,
                                &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_single_, num_q_heads_ + num_kv_heads_, 1, 1,
@@ -2167,7 +2184,9 @@ private:
             if (!use_kvhist20_) {
                 CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_, &BT,
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
+                void* ra[] = {&d_qkv_, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_, &BT,
                               &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kv_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
                                             head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_batch");
@@ -2189,8 +2208,10 @@ private:
                 CUdeviceptr ksc_l = d_k_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr vsc_l = d_v_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                 CUdeviceptr kb_l = ly.d_k_bias;
+                CUdeviceptr qn_l = ly.d_q_norm;
+                CUdeviceptr kn_l = ly.d_k_norm;
 
-                void* rka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                void* rka[] = {&d_qkv_, &kb_l, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
                                &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_pos_, &BT,
                                &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
                 cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
@@ -2326,7 +2347,9 @@ private:
                 if (!use_kvhist20_) {
                     CUdeviceptr kc_l = d_k_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
                     CUdeviceptr vc_l = d_v_cache_ + static_cast<size_t>(l) * kv_layer_elems_ * sizeof(uint16_t);
-                    void* ra[] = {&d_qkv_, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_, &BT,
+                    CUdeviceptr qn_l = ly.d_q_norm;
+                    CUdeviceptr kn_l = ly.d_k_norm;
+                    void* ra[] = {&d_qkv_, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &kc_l, &vc_l, &d_pos_, &BT,
                                   &num_q_heads_, &num_kv_heads_, &head_dim_, &max_ctx_};
                     cu_check(cu_.cuLaunchKernel(fn_rope_kv_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
                                                 head_dim_ / 2, 1, 1, 0, stream_, ra, nullptr), "rope_kv_batch");
@@ -2342,8 +2365,10 @@ private:
                     CUdeviceptr ksc_l = d_k_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                     CUdeviceptr vsc_l = d_v_scales_ + static_cast<size_t>(l) * kv_sc_layer_elems_ * sizeof(uint16_t);
                     CUdeviceptr kb_l = ly.d_k_bias;
+                    CUdeviceptr qn_l = ly.d_q_norm;
+                    CUdeviceptr kn_l = ly.d_k_norm;
 
-                    void* rka[] = {&d_qkv_, &kb_l, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
+                    void* rka[] = {&d_qkv_, &kb_l, &qn_l, &kn_l, &eps, &d_rope_cos_, &d_rope_sin_, &d_kv_cb_, &kv_g0_, &kv_g1_,
                                    &ks_l, &vs_l, &kc_l, &vc_l, &ksc_l, &vsc_l, &d_pos_, &BT,
                                    &num_q_heads_, &num_kv_heads_, &max_ctx_, &kv_sink_tokens_};
                     cu_check(cu_.cuLaunchKernel(fn_rope_kvhist_batch_, num_q_heads_ + num_kv_heads_, BT, 1,
@@ -2392,6 +2417,7 @@ private:
     int num_q_heads_ = 0;
     int num_kv_heads_ = 0;
     int head_dim_ = 0;
+    int q_dim_ = 0;
     int vocab_size_ = 0;
     int d_block_ = 8;
     int m_stages_ = 2;

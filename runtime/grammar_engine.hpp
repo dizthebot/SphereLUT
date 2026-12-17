@@ -1399,6 +1399,7 @@ enum class CranePhase : uint8_t {
     InToolCall = 5,
     AfterToolCall = 6,
     ToolForbidFree = 7,
+    FreeAfterThink = 8,
 };
 
 struct GrammarState {
@@ -1585,6 +1586,8 @@ public:
         g.eos_id_ = tok.primary_eos_id();
         g.tool_call_open_id_ = tok.tool_call_open_id();
         g.tool_call_close_id_ = tok.tool_call_close_id();
+        g.think_open_id_ = tok.think_open_id();
+        g.think_close_id_ = tok.think_close_id();
 
         const bool has_tool_dfa = (cfg.tool_mode == ToolMode::Auto
                                    || cfg.tool_mode == ToolMode::Required
@@ -1617,29 +1620,45 @@ public:
             g.dfa_edge_cache_.resize(g.dfa_.num_states);
             g.dfa_edge_ready_.assign(g.dfa_.num_states, 0);
             g.has_dfa_ = true;
-        } else if (!is_tool_forbid) {
-            throw GrammarCompileError("GrammarConfig requires json_schema, regex_pattern, or active tool_mode");
+        } else if (!is_tool_forbid && !cfg.crane) {
+            throw GrammarCompileError("GrammarConfig requires json_schema, regex_pattern, crane, or active tool_mode");
         }
 
-        if (cfg.crane) {
-            g.forced_close_think_toks_ = tok.encode("</think>\n", false);
-            if (g.forced_close_think_toks_.empty()) {
-                throw GrammarCompileError("Tokenizer failed to encode CRANE delimiter '</think>\\n'");
-            }
-        }
-
-        if (cfg.tool_mode != ToolMode::None) {
+        if (cfg.crane || cfg.tool_mode != ToolMode::None) {
             g.forced_newline_toks_ = tok.encode("\n", false);
             if (g.forced_newline_toks_.empty()) {
                 int32_t nl = tok.byte_token_id('\n');
                 if (nl >= 0) g.forced_newline_toks_.push_back(nl);
             }
             if (g.forced_newline_toks_.empty()) {
-                throw GrammarCompileError("Tokenizer failed to encode newline for tool_call delimiter");
+                throw GrammarCompileError("Tokenizer failed to encode newline delimiter");
             }
             g.newline_id_ = (g.forced_newline_toks_.size() == 1)
                 ? g.forced_newline_toks_[0]
                 : tok.byte_token_id('\n');
+        }
+
+        if (cfg.crane) {
+            if (g.think_close_id_ >= 0) {
+                // Qwen3 native single-token </think> (e.g., 151668) + \n\n
+                g.forced_post_think_nl_toks_ = tok.encode("\n\n", false);
+                if (g.forced_post_think_nl_toks_.empty()) {
+                    g.forced_post_think_nl_toks_ = g.forced_newline_toks_;
+                }
+                g.forced_close_think_toks_.push_back(g.think_close_id_);
+                g.forced_close_think_toks_.insert(
+                    g.forced_close_think_toks_.end(),
+                    g.forced_post_think_nl_toks_.begin(),
+                    g.forced_post_think_nl_toks_.end());
+            } else {
+                g.forced_close_think_toks_ = tok.encode("</think>\n", false);
+            }
+            if (g.forced_close_think_toks_.empty()) {
+                throw GrammarCompileError("Tokenizer failed to encode CRANE delimiter '</think>\\n'");
+            }
+        }
+
+        if (cfg.tool_mode != ToolMode::None) {
 
             if (g.tool_call_open_id_ >= 0) {
                 g.forced_open_tool_call_toks_.push_back(g.tool_call_open_id_);
@@ -1835,7 +1854,7 @@ public:
 
         if (s.terminated) return;
 
-        if (s.phase == CranePhase::Thinking) {
+        if (s.phase == CranePhase::Thinking || s.phase == CranePhase::FreeAfterThink) {
             mq.unconstrained = true;
             mq.forbid_eos = false;
             return;
@@ -1969,7 +1988,7 @@ public:
     // Check if an individual token is allowed at state s (fast O(1) for verification/debugging)
     bool is_token_allowed_fast(const GrammarState& s, int32_t tok_id) const {
         if (s.terminated) return false;
-        if (s.phase == CranePhase::Thinking) return true;
+        if (s.phase == CranePhase::Thinking || s.phase == CranePhase::FreeAfterThink) return true;
         if (s.phase == CranePhase::ToolAutoFree) {
             return !is_tool_token_forbidden_fast(s.trigger_tail, tok_id, /*forbid_all_matches=*/false);
         }
@@ -2014,8 +2033,21 @@ public:
         GrammarState ns = s;
         if (ns.terminated) return ns;
 
+        if (ns.phase == CranePhase::FreeAfterThink) {
+            if (tok_->is_eos(tok_id)) {
+                ns.terminated = true;
+            }
+            return ns;
+        }
+
         if (ns.phase == CranePhase::Thinking) {
             ns.think_tokens += 1;
+            if (think_close_id_ >= 0 && tok_id == think_close_id_) {
+                // Native Qwen3 single-token </think> -> deterministic exit with zero subword scanning!
+                ns.trigger_tail.clear();
+                enter_post_think_phase(ns, /*from_direct_start=*/false, /*from_native_close_think=*/true);
+                return ns;
+            }
             const std::string& b = tok_->raw_token_bytes(tok_id);
             ns.trigger_tail += b;
             if (ns.trigger_tail.size() > 64) {
@@ -2026,7 +2058,7 @@ public:
                 // Model emitted </think> naturally -> transition directly to target post-think phase!
                 std::string rem = ns.trigger_tail.substr(close_pos + 8);
                 ns.trigger_tail.clear();
-                enter_post_think_phase(ns, /*from_direct_start=*/false);
+                enter_post_think_phase(ns, /*from_direct_start=*/false, /*from_native_close_think=*/false);
                 if (ns.phase == CranePhase::InJson) {
                     size_t first_non_ws = 0;
                     while (first_non_ws < rem.size() &&
@@ -2199,20 +2231,39 @@ public:
     }
 
 private:
-    void enter_post_think_phase(GrammarState& s, bool from_direct_start) const {
+    void enter_post_think_phase(GrammarState& s, bool from_direct_start, bool from_native_close_think = false) const {
         s.inject_tokens.clear();
         s.inject_idx = 0;
         s.is_crane_cutoff_inject = false;
         s.trigger_tail.clear();
         if (cfg_.tool_mode == ToolMode::None) {
-            s.phase = from_direct_start ? CranePhase::DirectGrammar : CranePhase::InJson;
-            s.dfa_state = has_dfa_ ? dfa_.start_state : 0;
-            s.active_tok_window.clear();
+            if (!has_dfa_) {
+                s.phase = CranePhase::FreeAfterThink;
+            } else if (from_native_close_think && !forced_post_think_nl_toks_.empty()) {
+                s.phase = CranePhase::InjectingTokens;
+                s.inject_tokens = forced_post_think_nl_toks_;
+                s.inject_idx = 0;
+                s.post_inject_phase = CranePhase::InJson;
+                s.dfa_state = dfa_.start_state;
+                s.active_tok_window.clear();
+            } else {
+                s.phase = from_direct_start ? CranePhase::DirectGrammar : CranePhase::InJson;
+                s.dfa_state = dfa_.start_state;
+                s.active_tok_window.clear();
+            }
         } else if (cfg_.tool_mode == ToolMode::Auto) {
             s.phase = CranePhase::ToolAutoFree;
         } else if (cfg_.tool_mode == ToolMode::Required || cfg_.tool_mode == ToolMode::Named) {
             s.phase = CranePhase::InjectingTokens;
-            s.inject_tokens = forced_open_tool_call_toks_;
+            if (from_native_close_think && !forced_post_think_nl_toks_.empty()) {
+                s.inject_tokens = forced_post_think_nl_toks_;
+                s.inject_tokens.insert(
+                    s.inject_tokens.end(),
+                    forced_open_tool_call_toks_.begin(),
+                    forced_open_tool_call_toks_.end());
+            } else {
+                s.inject_tokens = forced_open_tool_call_toks_;
+            }
             s.inject_idx = 0;
             s.post_inject_phase = CranePhase::InToolCall;
         } else {
@@ -2227,7 +2278,7 @@ private:
         s.is_crane_cutoff_inject = true;
         s.trigger_tail.clear();
         if (cfg_.tool_mode == ToolMode::None) {
-            s.post_inject_phase = CranePhase::InJson;
+            s.post_inject_phase = has_dfa_ ? CranePhase::InJson : CranePhase::FreeAfterThink;
         } else if (cfg_.tool_mode == ToolMode::Auto) {
             s.post_inject_phase = CranePhase::ToolAutoFree;
         } else if (cfg_.tool_mode == ToolMode::Required || cfg_.tool_mode == ToolMode::Named) {
@@ -2311,9 +2362,12 @@ private:
     int32_t eos_id_ = -1;
     int32_t tool_call_open_id_ = -1;
     int32_t tool_call_close_id_ = -1;
+    int32_t think_open_id_ = -1;
+    int32_t think_close_id_ = -1;
     int32_t newline_id_ = -1;
     grammar_detail::ByteDfa dfa_{};
     std::vector<int32_t> forced_close_think_toks_;
+    std::vector<int32_t> forced_post_think_nl_toks_;
     std::vector<int32_t> forced_newline_toks_;
     std::vector<int32_t> forced_open_tool_call_toks_;
     std::vector<int32_t> forced_close_tool_call_toks_;

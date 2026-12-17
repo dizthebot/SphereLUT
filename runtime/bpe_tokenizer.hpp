@@ -273,7 +273,91 @@ struct ChatMessage {
     std::string content;
     std::vector<ToolCallSpec> tool_calls;
     std::string tool_call_id;
+    std::string reasoning_content;
 };
+
+enum class ThinkingMode : uint8_t {
+    Auto = 0,
+    On = 1,
+    Off = 2,
+};
+
+struct ChatTemplateOptions {
+    bool is_qwen3 = false;
+    bool enable_thinking = false;
+};
+
+struct Qwen3ThinkSplit {
+    std::string reasoning;
+    std::string content;
+    bool has_think_block = false;
+    bool saw_close_think = false;
+};
+
+inline std::string_view trim_edge_newlines_sv(std::string_view s) {
+    while (!s.empty() && s.front() == '\n') s.remove_prefix(1);
+    while (!s.empty() && s.back() == '\n') s.remove_suffix(1);
+    return s;
+}
+
+inline std::string_view ltrim_newlines_sv(std::string_view s) {
+    while (!s.empty() && s.front() == '\n') s.remove_prefix(1);
+    return s;
+}
+
+// Losslessly split Qwen3 <think>...</think> output into (reasoning, content).
+// When `assume_started_in_think` is true (e.g. CRANE thinking phase even without literal `<think>`),
+// text before `</think>` (or all text if truncated before `</think>`) is classified as reasoning.
+inline Qwen3ThinkSplit split_qwen3_think_block(std::string_view raw, bool assume_started_in_think = false) {
+    Qwen3ThinkSplit out;
+    static constexpr std::string_view kOpen = "<think>";
+    static constexpr std::string_view kClose = "</think>";
+
+    size_t close_pos = raw.find(kClose);
+    if (close_pos != std::string_view::npos) {
+        out.has_think_block = true;
+        out.saw_close_think = true;
+        std::string_view pre = raw.substr(0, close_pos);
+        size_t open_pos = pre.find(kOpen);
+        if (open_pos != std::string_view::npos) {
+            pre = pre.substr(open_pos + kOpen.size());
+        }
+        out.reasoning = std::string(trim_edge_newlines_sv(pre));
+        out.content = std::string(ltrim_newlines_sv(raw.substr(close_pos + kClose.size())));
+        return out;
+    }
+
+    size_t open_pos = raw.find(kOpen);
+    if (open_pos != std::string_view::npos) {
+        // Check that only whitespace precedes <think> so prose mentioning <think> isn't misclassified
+        bool only_ws_before = true;
+        for (size_t i = 0; i < open_pos; ++i) {
+            char c = raw[i];
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+                only_ws_before = false;
+                break;
+            }
+        }
+        if (only_ws_before) {
+            out.has_think_block = true;
+            out.saw_close_think = false;
+            out.reasoning = std::string(ltrim_newlines_sv(raw.substr(open_pos + kOpen.size())));
+            out.content.clear();
+            return out;
+        }
+    }
+
+    if (assume_started_in_think) {
+        out.has_think_block = true;
+        out.saw_close_think = false;
+        out.reasoning = std::string(ltrim_newlines_sv(raw));
+        out.content.clear();
+        return out;
+    }
+
+    out.content = std::string(raw);
+    return out;
+}
 
 class BpeTokenizer {
 public:
@@ -306,6 +390,8 @@ public:
         endoftext_id_ = -1;
         tool_call_open_id_ = -1;
         tool_call_close_id_ = -1;
+        think_open_id_ = -1;
+        think_close_id_ = -1;
 
         {
             Sha256 sha;
@@ -362,6 +448,8 @@ public:
                 else if (at.content == "<|endoftext|>") { endoftext_id_ = at.id; eos_ids_.push_back(at.id); }
                 else if (at.content == "<tool_call>") tool_call_open_id_ = at.id;
                 else if (at.content == "</tool_call>") tool_call_close_id_ = at.id;
+                else if (at.content == "<think>") think_open_id_ = at.id;
+                else if (at.content == "</think>") think_close_id_ = at.id;
             }
         }
 
@@ -415,6 +503,9 @@ public:
     int32_t endoftext_id() const { return endoftext_id_; }
     int32_t tool_call_open_id() const { return tool_call_open_id_; }
     int32_t tool_call_close_id() const { return tool_call_close_id_; }
+    int32_t think_open_id() const { return think_open_id_; }
+    int32_t think_close_id() const { return think_close_id_; }
+    bool has_native_think_tokens() const { return think_open_id_ >= 0 && think_close_id_ >= 0; }
     int32_t byte_token_id(uint8_t b) const { return byte_to_token_id_[b]; }
     const std::vector<int32_t>& eos_ids() const { return eos_ids_; }
     int32_t primary_eos_id() const {
@@ -761,16 +852,37 @@ public:
         return out;
     }
 
-    // Format Qwen2.5 ChatML prompt with full official multi-turn tool-calling template
-    // (supports <tools> system injection, assistant tool_calls, and grouped consecutive role:"tool" -> <tool_response>)
+    // Format Qwen2.5 / Qwen3 ChatML prompt with full official multi-turn tool-calling & thinking template:
+    // - Supports <tools> system injection, assistant tool_calls, and grouped consecutive role:"tool" -> <tool_response>
+    // - On Qwen3 (`opts.is_qwen3 == true`): strips prior <think>...</think> blocks from assistant turns before the
+    //   last user query, preserves `reasoning_content` inside intra-turn tool-call loops (after last user query),
+    //   and prefills `<think>\n\n</think>\n\n` on generation prompts when `opts.enable_thinking == false`.
     std::string format_chatml_with_tools(
         const std::vector<ChatMessage>& messages,
         const std::vector<std::string>& tool_json_defs,
-        bool add_generation_prompt = true
+        bool add_generation_prompt = true,
+        const ChatTemplateOptions& opts = {}
     ) const {
         const bool has_tools = !tool_json_defs.empty();
         std::string out;
         size_t start_idx = 0;
+
+        // Official Qwen3 multi-turn rule: locate the last real user query (ignoring tool responses)
+        int64_t last_query_index = -1;
+        if (opts.is_qwen3) {
+            for (size_t idx = 0; idx < messages.size(); ++idx) {
+                const auto& m = messages[idx];
+                if (m.role == "user") {
+                    const bool is_raw_tool_resp =
+                        m.content.size() >= 31
+                        && m.content.compare(0, 15, "<tool_response>") == 0
+                        && m.content.compare(m.content.size() - 16, 16, "</tool_response>") == 0;
+                    if (!is_raw_tool_resp) {
+                        last_query_index = static_cast<int64_t>(idx);
+                    }
+                }
+            }
+        }
 
         if (has_tools) {
             std::string sys_text = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.";
@@ -810,9 +922,33 @@ public:
             }
             if (m.role == "assistant") {
                 out += "<|im_start|>assistant\n";
-                out += m.content;
+                std::string asst_content = m.content;
+                if (opts.is_qwen3) {
+                    std::string asst_reasoning = m.reasoning_content;
+                    if (asst_reasoning.empty() && asst_content.find("</think>") != std::string::npos) {
+                        auto sp = split_qwen3_think_block(asst_content, false);
+                        asst_reasoning = std::move(sp.reasoning);
+                        asst_content = std::move(sp.content);
+                    } else if (asst_content.find("</think>") != std::string::npos) {
+                        auto sp = split_qwen3_think_block(asst_content, false);
+                        asst_content = std::move(sp.content);
+                    }
+                    const bool keep_reasoning =
+                        (static_cast<int64_t>(i) > last_query_index)
+                        && !trim_edge_newlines_sv(asst_reasoning).empty();
+                    if (keep_reasoning) {
+                        out += "<think>\n";
+                        out += std::string(trim_edge_newlines_sv(asst_reasoning));
+                        out += "\n</think>\n\n";
+                        out += std::string(ltrim_newlines_sv(asst_content));
+                    } else {
+                        out += asst_content;
+                    }
+                } else {
+                    out += asst_content;
+                }
                 for (size_t ti = 0; ti < m.tool_calls.size(); ++ti) {
-                    if (ti > 0 || !m.content.empty()) out += "\n";
+                    if (ti > 0 || !asst_content.empty()) out += "\n";
                     out += "<tool_call>\n{\"name\": \"";
                     out += escape_json_str(m.tool_calls[ti].name);
                     out += "\", \"arguments\": ";
@@ -830,15 +966,25 @@ public:
         }
         if (add_generation_prompt) {
             out += "<|im_start|>assistant\n";
+            if (opts.is_qwen3 && !opts.enable_thinking) {
+                out += "<think>\n\n</think>\n\n";
+            }
         }
         return out;
     }
 
-    // Format Qwen2.5 ChatML prompt from message list
-    std::string format_chatml(const std::vector<ChatMessage>& messages, bool add_generation_prompt = true) const {
+    // Format Qwen2.5 / Qwen3 ChatML prompt from message list
+    std::string format_chatml(
+        const std::vector<ChatMessage>& messages,
+        bool add_generation_prompt = true,
+        const ChatTemplateOptions& opts = {}
+    ) const {
+        if (opts.is_qwen3) {
+            return format_chatml_with_tools(messages, {}, add_generation_prompt, opts);
+        }
         for (const auto& m : messages) {
             if (m.role == "tool" || !m.tool_calls.empty()) {
-                return format_chatml_with_tools(messages, {}, add_generation_prompt);
+                return format_chatml_with_tools(messages, {}, add_generation_prompt, opts);
             }
         }
         std::string out;
@@ -1213,6 +1359,8 @@ private:
     int32_t endoftext_id_ = -1;
     int32_t tool_call_open_id_ = -1;
     int32_t tool_call_close_id_ = -1;
+    int32_t think_open_id_ = -1;
+    int32_t think_close_id_ = -1;
     std::vector<int32_t> eos_ids_;
 
     std::array<uint32_t, 256> byte_to_cp_{};

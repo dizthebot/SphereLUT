@@ -63,8 +63,10 @@ struct CpuPackedProj {
 struct CpuLayer {
     const float* norm_attn = nullptr;
     const float* norm_mlp = nullptr;
+    const float* q_norm = nullptr;  // [head_dim] or nullptr (Qwen3 per-head QK-RMSNorm)
+    const float* k_norm = nullptr;  // [head_dim] or nullptr (Qwen3 per-head QK-RMSNorm)
     CpuPackedProj qkv;      // Fused [M_q + M_k + M_v, D]
-    CpuPackedProj o_proj;   // [D, D]
+    CpuPackedProj o_proj;   // [D, q_dim]
     CpuPackedProj gate_up;  // Fused [2 * I, D]
     CpuPackedProj down;     // [D, I]
     // Copy of k_bias [H_kv * d_h] for kvhist20 analytical RoPE(k_bias, s) split
@@ -175,6 +177,7 @@ private:
     int num_q_heads_ = 0;
     int num_kv_heads_ = 0;
     int head_dim_ = 0;
+    int q_dim_ = 0;
     int gqa_rep_ = 1;
     int vocab_size_ = 0;
     int d_block_ = 8;
