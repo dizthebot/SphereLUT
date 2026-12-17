@@ -1,0 +1,1095 @@
+{
+  "schema_version": "spherelut_v2_2_phase1_v1",
+  "updated_utc": "2026-12-17T15:35:27.755759+00:00",
+  "ptq": {
+    "0p6b": {
+      "tag": "0p6b",
+      "model_id": "Qwen/Qwen3-0.6B",
+      "revision_sha": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "ckpt_dir": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_ptq",
+      "slm_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_ptq\\qwen3_0p6b_k4_8st_4.06b.slm",
+      "tokenizer_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_ptq\\tokenizer.json",
+      "config": {
+        "model_type": "qwen3",
+        "num_hidden_layers": 28,
+        "hidden_size": 1024,
+        "intermediate_size": 3072,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "vocab_size": 151936,
+        "rms_norm_eps": 1e-06,
+        "rope_theta": 1000000.0,
+        "has_qk_norm": true,
+        "mlp_fwht_block": 512,
+        "tie_word_embeddings": false
+      },
+      "bpd_eff": 4.0625,
+      "ptq_meta": {
+        "kind": "sphere_mstage",
+        "codebook_name": "K4-8st",
+        "use_ldlq": true,
+        "cayley_r2_hessian": {
+          "enabled": true,
+          "layers_accepted": 28,
+          "layers_total": 28,
+          "mean_vo_mse_drop_pct": 0.859
+        },
+        "n_cal_seqs": 32,
+        "seq_slice": 1024,
+        "body_params": 440401920,
+        "bpd_eff_body": 4.0625,
+        "packed_body_gib": 0.2083,
+        "embed_lm_bf16_gib": 0.5796,
+        "packed_total_gib": 0.7879,
+        "peak_vram_gib": 1.472,
+        "resident_vram_gib": 1.472,
+        "wall_s": 206.66
+      },
+      "export_summary": {
+        "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_ptq\\qwen3_0p6b_k4_8st_4.06b.slm",
+        "file_bytes": 871313920,
+        "file_gib": 0.8115,
+        "num_tensors": 518,
+        "sha256": "12ad484aca4c94b4b5dd1bb3006647e644aed4f1cfdbe2345fef51d46d4f18c4",
+        "is_exact_k4_fwht": true,
+        "has_qk_norm": true,
+        "tied_embeddings": false,
+        "head_dim": 128,
+        "q_dim": 2048,
+        "with_kvhist": false,
+        "with_mips": true,
+        "mips_meta": {
+          "enabled": true,
+          "variant": "OptLR32_K4_1.0b",
+          "rank": 32,
+          "k_stages": 2,
+          "gammas": [
+            1.0,
+            0.75
+          ],
+          "top_k": 512,
+          "rot_mode": "block128_fwht",
+          "index_mib": 23.834,
+          "build_wall_s": 0.66,
+          "parity_probe_recall": {
+            "probe_tokens": 64,
+            "top_k": 512,
+            "top1_in_topk_recall": 1.0
+          }
+        },
+        "wall_s": 2.75
+      },
+      "total_wall_s": 226.08
+    },
+    "1p7b": {
+      "tag": "1p7b",
+      "model_id": "Qwen/Qwen3-1.7B",
+      "revision_sha": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+      "ckpt_dir": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_1p7b_k4_8st_ptq",
+      "slm_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_1p7b_k4_8st_ptq\\qwen3_1p7b_k4_8st_4.06b.slm",
+      "tokenizer_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_1p7b_k4_8st_ptq\\tokenizer.json",
+      "config": {
+        "model_type": "qwen3",
+        "num_hidden_layers": 28,
+        "hidden_size": 2048,
+        "intermediate_size": 6144,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "vocab_size": 151936,
+        "rms_norm_eps": 1e-06,
+        "rope_theta": 1000000.0,
+        "has_qk_norm": true,
+        "mlp_fwht_block": 512,
+        "tie_word_embeddings": false
+      },
+      "bpd_eff": 4.0625,
+      "ptq_meta": {
+        "kind": "sphere_mstage",
+        "codebook_name": "K4-8st",
+        "use_ldlq": true,
+        "cayley_r2_hessian": {
+          "enabled": true,
+          "layers_accepted": 27,
+          "layers_total": 28,
+          "mean_vo_mse_drop_pct": 0.332
+        },
+        "n_cal_seqs": 32,
+        "seq_slice": 1024,
+        "body_params": 1409286144,
+        "bpd_eff_body": 4.0625,
+        "packed_body_gib": 0.6665,
+        "embed_lm_bf16_gib": 1.1592,
+        "packed_total_gib": 1.8257,
+        "peak_vram_gib": 3.227,
+        "resident_vram_gib": 3.227,
+        "wall_s": 393.35
+      },
+      "export_summary": {
+        "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_1p7b_k4_8st_ptq\\qwen3_1p7b_k4_8st_4.06b.slm",
+        "file_bytes": 2005422592,
+        "file_gib": 1.8677,
+        "num_tensors": 518,
+        "sha256": "07e3fa813e113287ffa08dcef03135501df534ae79397c430337860b56721776",
+        "is_exact_k4_fwht": true,
+        "has_qk_norm": true,
+        "tied_embeddings": false,
+        "head_dim": 128,
+        "q_dim": 2048,
+        "with_kvhist": false,
+        "with_mips": true,
+        "mips_meta": {
+          "enabled": true,
+          "variant": "OptLR32_K4_1.0b",
+          "rank": 32,
+          "k_stages": 2,
+          "gammas": [
+            1.0,
+            0.75
+          ],
+          "top_k": 512,
+          "rot_mode": "block128_fwht",
+          "index_mib": 42.451,
+          "build_wall_s": 1.03,
+          "parity_probe_recall": {
+            "probe_tokens": 64,
+            "top_k": 512,
+            "top1_in_topk_recall": 0.984375
+          }
+        },
+        "wall_s": 5.26
+      },
+      "total_wall_s": 482.32
+    },
+    "14b": {
+      "tag": "14b",
+      "model_id": "Qwen/Qwen3-14B",
+      "revision_sha": "40c069824f4251a91eefaf281ebe4c544efd3e18",
+      "ckpt_dir": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_ptq",
+      "slm_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_ptq\\qwen3_14b_k4_5st_2.56b.slm",
+      "tokenizer_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_ptq\\tokenizer.json",
+      "config": {
+        "model_type": "qwen3",
+        "num_hidden_layers": 40,
+        "hidden_size": 5120,
+        "intermediate_size": 17408,
+        "num_attention_heads": 40,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "vocab_size": 151936,
+        "rms_norm_eps": 1e-06,
+        "rope_theta": 1000000.0,
+        "has_qk_norm": true,
+        "mlp_fwht_block": 512,
+        "tie_word_embeddings": false
+      },
+      "bpd_eff": 2.5625,
+      "ptq_meta": {
+        "kind": "sphere_mstage",
+        "codebook_name": "K4-5st",
+        "use_ldlq": true,
+        "cayley_r2_hessian": {
+          "enabled": true,
+          "layers_accepted": 34,
+          "layers_total": 40,
+          "mean_vo_mse_drop_pct": 0.09
+        },
+        "n_cal_seqs": 32,
+        "seq_slice": 1024,
+        "body_params": 13212057600,
+        "bpd_eff_body": 2.5625,
+        "packed_body_gib": 3.9413,
+        "embed_lm_bf16_gib": 2.8979,
+        "packed_total_gib": 6.8393,
+        "peak_vram_gib": 4.917,
+        "resident_vram_gib": 1.423,
+        "wall_s": 1175.24
+      },
+      "export_summary": {
+        "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_ptq\\qwen3_14b_k4_5st_2.56b.slm",
+        "file_bytes": 7345513600,
+        "file_gib": 6.841,
+        "num_tensors": 728,
+        "sha256": "976f8c9c94c5a8ef545f71b524d8d1ab9729a95da7ac5f6e48fc2ba1b8a21d8e",
+        "is_exact_k4_fwht": true,
+        "has_qk_norm": true,
+        "tied_embeddings": false,
+        "head_dim": 128,
+        "q_dim": 5120,
+        "with_kvhist": true,
+        "with_mips": false,
+        "mips_meta": {
+          "enabled": false
+        },
+        "wall_s": 13.78
+      },
+      "total_wall_s": 1665.56
+    }
+  },
+  "parity": {
+    "qwen3_0p6b": {
+      "cuda_sm89": {
+        "model_id": "Qwen/Qwen3-0.6B",
+        "run_id": "qwen3_0p6b_k4_8st_ptq",
+        "codebook_name": "K4-8st",
+        "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+        "kernel_info": "sm89_NVRTC13_ExactFP32LUT_K4_8xFWHT16_WMMAPrefill_CUDAGraph",
+        "lut_mode": "auto",
+        "bare_zero_python_env": true,
+        "sha256_verified": true,
+        "layer0_vs_saved_fp16": {
+          "q": {
+            "max_abs_vs_saved_fp16": 0.001591,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 9.5e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "k": {
+            "max_abs_vs_saved_fp16": 0.000743,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 4.8e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "v": {
+            "max_abs_vs_saved_fp16": 0.000216,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "o": {
+            "max_abs_vs_saved_fp16": 0.000286,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "gate": {
+            "max_abs_vs_saved_fp16": 0.001552,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 9.5e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "up": {
+            "max_abs_vs_saved_fp16": 0.00109,
+            "cosine_vs_saved_fp16": 0.9999999,
+            "max_abs_vs_pt_fp32": 4.8e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "down": {
+            "max_abs_vs_saved_fp16": 0.000183,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          }
+        },
+        "full32_vs_saved_hf_fp16": {
+          "cosine": 0.9999954,
+          "top1_match": true
+        },
+        "full_vs_pytorch_fp32": {
+          "prompt_len": 16,
+          "max_abs_diff": 0.0021207,
+          "mean_abs_diff": 0.0004623,
+          "cosine": 0.99999999,
+          "vs_fp32_kv_max_abs_diff": 0.0051074,
+          "vs_fp32_kv_cosine": 0.99999995,
+          "greedy_match_count": 128,
+          "greedy_total": 128,
+          "greedy_exact_pct": 100.0,
+          "first_mismatch_idx": -1
+        },
+        "cli_gen_tok_s": 480.0509,
+        "peak_vram_gib": 0.6016,
+        "extra_modes": {},
+        "tamper_test": {
+          "passed": true,
+          "returncode": 1,
+          "flip_offset": 1048576,
+          "stderr_snippet": "ERROR: SLM SHA-256 checksum verification FAILED! expected=12ad484aca4c94b4b5dd1bb3006647e644aed4f1cfdbe2345fef51d46d4f18c4 got=b635a20abc798fc76930d5411148439aeb927f06b3751a0544e536418bfddb95"
+        },
+        "wall_s": 74.28,
+        "passed": true
+      },
+      "cuda_verify_gemm_parity": {
+        "status": "ok",
+        "n_tokens": 8,
+        "max_abs_logit_diff": 0.002233028,
+        "argmax_mismatches": 0,
+        "per_tok_diff": [
+          0.0001318455,
+          0.00171113,
+          0.001844883,
+          0.001963615,
+          0.001610279,
+          0.002233028,
+          0.001656055,
+          0.0009760857
+        ],
+        "peak_vram_gib": 0.6016
+      },
+      "cuda_mips10_ok": true,
+      "cpu_avx512_fp32": {
+        "model_id": "Qwen/Qwen3-0.6B",
+        "run_id": "qwen3_0p6b_k4_8st_ptq",
+        "codebook_name": "K4-8st",
+        "backend": "cpu_avx512",
+        "kernel_info": "Zen5_AVX512_fp32_exact_K4_8xFWHT16_T8",
+        "lut_mode": "fp32",
+        "bare_zero_python_env": true,
+        "sha256_verified": true,
+        "layer0_vs_saved_fp16": {
+          "q": {
+            "max_abs_vs_saved_fp16": 0.001591,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 9.5e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "k": {
+            "max_abs_vs_saved_fp16": 0.000743,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.43e-06,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "v": {
+            "max_abs_vs_saved_fp16": 0.000216,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 2.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "o": {
+            "max_abs_vs_saved_fp16": 0.000286,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 2.5e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "gate": {
+            "max_abs_vs_saved_fp16": 0.001552,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.43e-06,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "up": {
+            "max_abs_vs_saved_fp16": 0.00109,
+            "cosine_vs_saved_fp16": 0.9999999,
+            "max_abs_vs_pt_fp32": 7.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "down": {
+            "max_abs_vs_saved_fp16": 0.000183,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 3.6e-07,
+            "cosine_vs_pt_fp32": 1.0
+          }
+        },
+        "full32_vs_saved_hf_fp16": {
+          "cosine": 0.9999973,
+          "top1_match": true
+        },
+        "full_vs_pytorch_fp32": {
+          "prompt_len": 16,
+          "max_abs_diff": 0.0019684,
+          "mean_abs_diff": 0.0003464,
+          "cosine": 0.99999999,
+          "vs_fp32_kv_max_abs_diff": 0.0049944,
+          "vs_fp32_kv_cosine": 0.99999994,
+          "greedy_match_count": 128,
+          "greedy_total": 128,
+          "greedy_exact_pct": 100.0,
+          "first_mismatch_idx": -1
+        },
+        "cli_gen_tok_s": 62.8172,
+        "peak_vram_gib": 0.0,
+        "extra_modes": {},
+        "tamper_test": null,
+        "wall_s": 21.02,
+        "passed": true
+      }
+    },
+    "qwen3_1p7b": {
+      "cuda_sm89": {
+        "model_id": "Qwen/Qwen3-1.7B",
+        "run_id": "qwen3_1p7b_k4_8st_ptq",
+        "codebook_name": "K4-8st",
+        "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+        "kernel_info": "sm89_NVRTC13_ExactFP32LUT_K4_8xFWHT16_WMMAPrefill_CUDAGraph",
+        "lut_mode": "auto",
+        "bare_zero_python_env": true,
+        "sha256_verified": true,
+        "layer0_vs_saved_fp16": {
+          "q": {
+            "max_abs_vs_saved_fp16": 0.001016,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 4.8e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "k": {
+            "max_abs_vs_saved_fp16": 0.001034,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 3.6e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "v": {
+            "max_abs_vs_saved_fp16": 0.000235,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "o": {
+            "max_abs_vs_saved_fp16": 0.000334,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 1.8e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "gate": {
+            "max_abs_vs_saved_fp16": 0.001006,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 4.8e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "up": {
+            "max_abs_vs_saved_fp16": 0.000547,
+            "cosine_vs_saved_fp16": 0.9999999,
+            "max_abs_vs_pt_fp32": 2.4e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "down": {
+            "max_abs_vs_saved_fp16": 0.000306,
+            "cosine_vs_saved_fp16": 1.0,
+            "max_abs_vs_pt_fp32": 2.4e-07,
+            "cosine_vs_pt_fp32": 1.0
+          }
+        },
+        "full32_vs_saved_hf_fp16": {
+          "cosine": 0.9999982,
+          "top1_match": true
+        },
+        "full_vs_pytorch_fp32": {
+          "prompt_len": 16,
+          "max_abs_diff": 0.0012541,
+          "mean_abs_diff": 0.0002164,
+          "cosine": 1.0,
+          "vs_fp32_kv_max_abs_diff": 0.0047874,
+          "vs_fp32_kv_cosine": 0.99999998,
+          "greedy_match_count": 128,
+          "greedy_total": 128,
+          "greedy_exact_pct": 100.0,
+          "first_mismatch_idx": -1
+        },
+        "cli_gen_tok_s": 295.2873,
+        "peak_vram_gib": 1.3203,
+        "extra_modes": {},
+        "tamper_test": null,
+        "wall_s": 125.35,
+        "passed": true
+      },
+      "cuda_verify_gemm_parity": {
+        "status": "ok",
+        "n_tokens": 8,
+        "max_abs_logit_diff": 0.001185536,
+        "argmax_mismatches": 0,
+        "per_tok_diff": [
+          9.322166e-05,
+          0.0004482269,
+          0.0007371902,
+          0.0007157326,
+          0.0007237196,
+          0.001185536,
+          0.0008192062,
+          0.0005960464
+        ],
+        "peak_vram_gib": 1.3203
+      }
+    },
+    "qwen3_14b": {
+      "cuda_sm89": {
+        "model_id": "Qwen/Qwen3-14B",
+        "run_id": "qwen3_14b_k4_5st_ptq",
+        "codebook_name": "K4-5st",
+        "backend": "cuda_sm89 (NVIDIA GeForce RTX 4070 Ti SUPER)",
+        "kernel_info": "sm89_NVRTC13_ExactFP32LUT_K4_8xFWHT16_WMMAPrefill_CUDAGraph",
+        "lut_mode": "auto",
+        "bare_zero_python_env": true,
+        "sha256_verified": true,
+        "layer0_vs_saved_fp16": {
+          "q": {
+            "max_abs_vs_saved_fp16": 0.001435,
+            "cosine_vs_saved_fp16": 0.9999984,
+            "max_abs_vs_pt_fp32": 6e-08,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "k": {
+            "max_abs_vs_saved_fp16": 0.001754,
+            "cosine_vs_saved_fp16": 0.9999986,
+            "max_abs_vs_pt_fp32": 1.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "v": {
+            "max_abs_vs_saved_fp16": 0.000307,
+            "cosine_vs_saved_fp16": 0.9999968,
+            "max_abs_vs_pt_fp32": 2e-08,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "o": {
+            "max_abs_vs_saved_fp16": 0.001071,
+            "cosine_vs_saved_fp16": 0.9999983,
+            "max_abs_vs_pt_fp32": 9e-08,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "gate": {
+            "max_abs_vs_saved_fp16": 0.00962,
+            "cosine_vs_saved_fp16": 0.9999974,
+            "max_abs_vs_pt_fp32": 7.2e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "up": {
+            "max_abs_vs_saved_fp16": 0.003136,
+            "cosine_vs_saved_fp16": 0.9999973,
+            "max_abs_vs_pt_fp32": 2.4e-07,
+            "cosine_vs_pt_fp32": 1.0
+          },
+          "down": {
+            "max_abs_vs_saved_fp16": 0.00225,
+            "cosine_vs_saved_fp16": 0.9999977,
+            "max_abs_vs_pt_fp32": 2.1e-07,
+            "cosine_vs_pt_fp32": 1.0
+          }
+        },
+        "full32_vs_saved_hf_fp16": {
+          "cosine": 0.9997164,
+          "top1_match": true
+        },
+        "full_vs_pytorch_fp32": {
+          "prompt_len": 16,
+          "max_abs_diff": 0.0008311,
+          "mean_abs_diff": 0.0001058,
+          "cosine": 1.0,
+          "vs_fp32_kv_max_abs_diff": 0.0025053,
+          "vs_fp32_kv_cosine": 0.99999999,
+          "greedy_match_count": 128,
+          "greedy_total": 128,
+          "greedy_exact_pct": 100.0,
+          "first_mismatch_idx": -1
+        },
+        "cli_gen_tok_s": 81.1976,
+        "peak_vram_gib": 5.6738,
+        "extra_modes": {},
+        "tamper_test": {
+          "passed": true,
+          "returncode": 1,
+          "flip_offset": 1048576,
+          "stderr_snippet": "ERROR: SLM SHA-256 checksum verification FAILED! expected=976f8c9c94c5a8ef545f71b524d8d1ab9729a95da7ac5f6e48fc2ba1b8a21d8e got=f890ecadd72bbacfe8578dbc66c3b82c0972119dd3b4949f0a690f35a72b952d"
+        },
+        "wall_s": 570.72,
+        "passed": true
+      },
+      "cuda_verify_gemm_parity": {
+        "status": "ok",
+        "n_tokens": 8,
+        "max_abs_logit_diff": 0.0005064011,
+        "argmax_mismatches": 0,
+        "per_tok_diff": [
+          2.121925e-05,
+          0.0001811981,
+          0.000266552,
+          0.0003933907,
+          0.000493288,
+          0.0005064011,
+          0.0003292561,
+          0.0003648996
+        ],
+        "peak_vram_gib": 5.6738
+      },
+      "cuda_kvhist20_smoke": {
+        "n_tokens": 16,
+        "match_vs_fp16_first16": 2,
+        "peak_vram_gib": 5.6426
+      },
+      "cpu_avx512_fp32": {
+        "passed": true,
+        "greedy_exact_match": "128/128",
+        "greedy_match_count": 128,
+        "n_predict": 128,
+        "first_mismatch_idx": -1,
+        "next_token_logit_cosine": 0.9999999995,
+        "next_token_logit_max_abs_diff": 0.000855,
+        "wall_s": 38.51
+      }
+    }
+  },
+  "kg0_gate": {
+    "quiescence_gate": {
+      "passed": true,
+      "sample_gap_s": 3.5,
+      "sample_1": {
+        "timestamp_utc": "2026-12-17T15:35:27.872294+00:00",
+        "util_gpu_pct": 15.0,
+        "cur_sm_mhz": 210.0,
+        "max_sm_mhz": 3135.0,
+        "power_w": 12.84,
+        "used_mib": 1616.0,
+        "free_mib": 14446.0,
+        "total_mib": 16376.0,
+        "compute_procs": [],
+        "ollama_size_vram_bytes": 0
+      },
+      "sample_2": {
+        "timestamp_utc": "2026-12-17T15:35:31.512380+00:00",
+        "util_gpu_pct": 11.0,
+        "cur_sm_mhz": 240.0,
+        "max_sm_mhz": 3135.0,
+        "power_w": 13.56,
+        "used_mib": 1566.0,
+        "free_mib": 14496.0,
+        "total_mib": 16376.0,
+        "compute_procs": [],
+        "ollama_size_vram_bytes": 0
+      }
+    },
+    "max_context": 4096,
+    "vram_limit_gib": 8.5,
+    "tie_break_pct": 5.0,
+    "prompt_count_timed": 9,
+    "target_only_baseline": {
+      "peak_vram_gib": 6.2617,
+      "active_mem_gib": 6.0863,
+      "vram_gate_passed": true,
+      "greedy_mismatches": 0,
+      "overall_tokens": 645,
+      "overall_decode_ms": 7331.15,
+      "overall_decode_tok_s": 87.98,
+      "overall_acceptance_rate": 0.0,
+      "geomean_speedup_vs_target": 1.0,
+      "per_suite": {
+        "free_chatml": {
+          "tokens": 335,
+          "decode_ms": 3992.79,
+          "decode_tok_s": 83.9,
+          "draft_proposed": 0,
+          "draft_accepted": 0,
+          "acceptance_rate": 0.0,
+          "forced_jumped": 0
+        },
+        "json_crane": {
+          "tokens": 226,
+          "decode_ms": 2319.42,
+          "decode_tok_s": 97.44,
+          "draft_proposed": 0,
+          "draft_accepted": 0,
+          "acceptance_rate": 0.0,
+          "forced_jumped": 33
+        },
+        "tool_calling": {
+          "tokens": 84,
+          "decode_ms": 1018.94,
+          "decode_tok_s": 82.44,
+          "draft_proposed": 0,
+          "draft_accepted": 0,
+          "acceptance_rate": 0.0,
+          "forced_jumped": 0
+        }
+      }
+    },
+    "sweep": {
+      "qwen3_0p6b": {
+        "k2": {
+          "peak_vram_gib": 7.2988,
+          "active_mem_gib": 7.067,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 4383.07,
+          "overall_decode_tok_s": 147.16,
+          "overall_acceptance_rate": 0.7826,
+          "geomean_speedup_vs_target": 1.7219,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2411.94,
+              "decode_tok_s": 138.89,
+              "draft_proposed": 272,
+              "draft_accepted": 197,
+              "acceptance_rate": 0.7243,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.6554
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1438.39,
+              "decode_tok_s": 157.12,
+              "draft_proposed": 154,
+              "draft_accepted": 124,
+              "acceptance_rate": 0.8052,
+              "forced_jumped": 29,
+              "speedup_vs_target": 1.6125
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 532.74,
+              "decode_tok_s": 157.67,
+              "draft_proposed": 57,
+              "draft_accepted": 57,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.9126
+            }
+          }
+        },
+        "k3": {
+          "peak_vram_gib": 7.2988,
+          "active_mem_gib": 7.067,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 4478.0,
+          "overall_decode_tok_s": 144.04,
+          "overall_acceptance_rate": 0.7148,
+          "geomean_speedup_vs_target": 1.7138,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2483.78,
+              "decode_tok_s": 134.88,
+              "draft_proposed": 340,
+              "draft_accepted": 219,
+              "acceptance_rate": 0.6441,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.6075
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1486.5,
+              "decode_tok_s": 152.04,
+              "draft_proposed": 191,
+              "draft_accepted": 142,
+              "acceptance_rate": 0.7435,
+              "forced_jumped": 28,
+              "speedup_vs_target": 1.5603
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 507.72,
+              "decode_tok_s": 165.45,
+              "draft_proposed": 65,
+              "draft_accepted": 65,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 2.0069
+            }
+          }
+        },
+        "k4": {
+          "peak_vram_gib": 7.2988,
+          "active_mem_gib": 7.067,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 5022.35,
+          "overall_decode_tok_s": 128.43,
+          "overall_acceptance_rate": 0.6574,
+          "geomean_speedup_vs_target": 1.571,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2875.61,
+              "decode_tok_s": 116.5,
+              "draft_proposed": 400,
+              "draft_accepted": 231,
+              "acceptance_rate": 0.5775,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.3885
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1626.37,
+              "decode_tok_s": 138.96,
+              "draft_proposed": 218,
+              "draft_accepted": 152,
+              "acceptance_rate": 0.6972,
+              "forced_jumped": 23,
+              "speedup_vs_target": 1.4261
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 520.37,
+              "decode_tok_s": 161.42,
+              "draft_proposed": 68,
+              "draft_accepted": 68,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.9581
+            }
+          }
+        }
+      },
+      "qwen3_1p7b": {
+        "k2": {
+          "peak_vram_gib": 8.0371,
+          "active_mem_gib": 7.8429,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 4587.16,
+          "overall_decode_tok_s": 140.61,
+          "overall_acceptance_rate": 0.828,
+          "geomean_speedup_vs_target": 1.6255,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2518.72,
+              "decode_tok_s": 133.0,
+              "draft_proposed": 264,
+              "draft_accepted": 202,
+              "acceptance_rate": 0.7652,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.5852
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1478.43,
+              "decode_tok_s": 152.86,
+              "draft_proposed": 144,
+              "draft_accepted": 126,
+              "acceptance_rate": 0.875,
+              "forced_jumped": 30,
+              "speedup_vs_target": 1.5688
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 590.01,
+              "decode_tok_s": 142.37,
+              "draft_proposed": 57,
+              "draft_accepted": 57,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.727
+            }
+          }
+        },
+        "k3": {
+          "peak_vram_gib": 8.0371,
+          "active_mem_gib": 7.8429,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 4846.98,
+          "overall_decode_tok_s": 133.07,
+          "overall_acceptance_rate": 0.7483,
+          "geomean_speedup_vs_target": 1.5788,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2708.98,
+              "decode_tok_s": 123.66,
+              "draft_proposed": 333,
+              "draft_accepted": 221,
+              "acceptance_rate": 0.6637,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.4739
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1576.52,
+              "decode_tok_s": 143.35,
+              "draft_proposed": 178,
+              "draft_accepted": 145,
+              "acceptance_rate": 0.8146,
+              "forced_jumped": 29,
+              "speedup_vs_target": 1.4712
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 561.47,
+              "decode_tok_s": 149.61,
+              "draft_proposed": 65,
+              "draft_accepted": 65,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.8148
+            }
+          }
+        },
+        "k4": {
+          "peak_vram_gib": 8.0371,
+          "active_mem_gib": 7.8429,
+          "vram_gate_passed": true,
+          "greedy_mismatches": 0,
+          "overall_tokens": 645,
+          "overall_decode_ms": 5161.35,
+          "overall_decode_tok_s": 124.97,
+          "overall_acceptance_rate": 0.7401,
+          "geomean_speedup_vs_target": 1.4922,
+          "per_suite": {
+            "free_chatml": {
+              "tokens": 335,
+              "decode_ms": 2936.57,
+              "decode_tok_s": 114.08,
+              "draft_proposed": 368,
+              "draft_accepted": 239,
+              "acceptance_rate": 0.6495,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.3597
+            },
+            "json_crane": {
+              "tokens": 226,
+              "decode_ms": 1632.3,
+              "decode_tok_s": 138.45,
+              "draft_proposed": 195,
+              "draft_accepted": 160,
+              "acceptance_rate": 0.8205,
+              "forced_jumped": 23,
+              "speedup_vs_target": 1.4209
+            },
+            "tool_calling": {
+              "tokens": 84,
+              "decode_ms": 592.48,
+              "decode_tok_s": 141.78,
+              "draft_proposed": 68,
+              "draft_accepted": 68,
+              "acceptance_rate": 1.0,
+              "forced_jumped": 0,
+              "speedup_vs_target": 1.7198
+            }
+          }
+        }
+      }
+    },
+    "best_by_draft": {
+      "qwen3_0p6b": {
+        "draft": "qwen3_0p6b",
+        "draft_k": 2,
+        "peak_vram_gib": 7.2988,
+        "active_mem_gib": 7.067,
+        "vram_gate_passed": true,
+        "greedy_mismatches": 0,
+        "overall_tokens": 645,
+        "overall_decode_ms": 4383.07,
+        "overall_decode_tok_s": 147.16,
+        "overall_acceptance_rate": 0.7826,
+        "geomean_speedup_vs_target": 1.7219,
+        "per_suite": {
+          "free_chatml": {
+            "tokens": 335,
+            "decode_ms": 2411.94,
+            "decode_tok_s": 138.89,
+            "draft_proposed": 272,
+            "draft_accepted": 197,
+            "acceptance_rate": 0.7243,
+            "forced_jumped": 0,
+            "speedup_vs_target": 1.6554
+          },
+          "json_crane": {
+            "tokens": 226,
+            "decode_ms": 1438.39,
+            "decode_tok_s": 157.12,
+            "draft_proposed": 154,
+            "draft_accepted": 124,
+            "acceptance_rate": 0.8052,
+            "forced_jumped": 29,
+            "speedup_vs_target": 1.6125
+          },
+          "tool_calling": {
+            "tokens": 84,
+            "decode_ms": 532.74,
+            "decode_tok_s": 157.67,
+            "draft_proposed": 57,
+            "draft_accepted": 57,
+            "acceptance_rate": 1.0,
+            "forced_jumped": 0,
+            "speedup_vs_target": 1.9126
+          }
+        }
+      },
+      "qwen3_1p7b": {
+        "draft": "qwen3_1p7b",
+        "draft_k": 2,
+        "peak_vram_gib": 8.0371,
+        "active_mem_gib": 7.8429,
+        "vram_gate_passed": true,
+        "greedy_mismatches": 0,
+        "overall_tokens": 645,
+        "overall_decode_ms": 4587.16,
+        "overall_decode_tok_s": 140.61,
+        "overall_acceptance_rate": 0.828,
+        "geomean_speedup_vs_target": 1.6255,
+        "per_suite": {
+          "free_chatml": {
+            "tokens": 335,
+            "decode_ms": 2518.72,
+            "decode_tok_s": 133.0,
+            "draft_proposed": 264,
+            "draft_accepted": 202,
+            "acceptance_rate": 0.7652,
+            "forced_jumped": 0,
+            "speedup_vs_target": 1.5852
+          },
+          "json_crane": {
+            "tokens": 226,
+            "decode_ms": 1478.43,
+            "decode_tok_s": 152.86,
+            "draft_proposed": 144,
+            "draft_accepted": 126,
+            "acceptance_rate": 0.875,
+            "forced_jumped": 30,
+            "speedup_vs_target": 1.5688
+          },
+          "tool_calling": {
+            "tokens": 84,
+            "decode_ms": 590.01,
+            "decode_tok_s": 142.37,
+            "draft_proposed": 57,
+            "draft_accepted": 57,
+            "acceptance_rate": 1.0,
+            "forced_jumped": 0,
+            "speedup_vs_target": 1.727
+          }
+        }
+      }
+    },
+    "winner": {
+      "draft": "qwen3_0p6b",
+      "draft_k": 2,
+      "peak_vram_gib": 7.2988,
+      "active_mem_gib": 7.067,
+      "vram_gate_passed": true,
+      "greedy_mismatches": 0,
+      "overall_tokens": 645,
+      "overall_decode_ms": 4383.07,
+      "overall_decode_tok_s": 147.16,
+      "overall_acceptance_rate": 0.7826,
+      "geomean_speedup_vs_target": 1.7219,
+      "per_suite": {
+        "free_chatml": {
+          "tokens": 335,
+          "decode_ms": 2411.94,
+          "decode_tok_s": 138.89,
+          "draft_proposed": 272,
+          "draft_accepted": 197,
+          "acceptance_rate": 0.7243,
+          "forced_jumped": 0,
+          "speedup_vs_target": 1.6554
+        },
+        "json_crane": {
+          "tokens": 226,
+          "decode_ms": 1438.39,
+          "decode_tok_s": 157.12,
+          "draft_proposed": 154,
+          "draft_accepted": 124,
+          "acceptance_rate": 0.8052,
+          "forced_jumped": 29,
+          "speedup_vs_target": 1.6125
+        },
+        "tool_calling": {
+          "tokens": 84,
+          "decode_ms": 532.74,
+          "decode_tok_s": 157.67,
+          "draft_proposed": 57,
+          "draft_accepted": 57,
+          "acceptance_rate": 1.0,
+          "forced_jumped": 0,
+          "speedup_vs_target": 1.9126
+        }
+      }
+    },
+    "decision_reason": "qwen3_0p6b (k=2) wins (tie-break within 5%: qwen3_1p7b delta = -5.60%) with lower VRAM (7.299 GiB vs 8.037 GiB)."
+  }
+}

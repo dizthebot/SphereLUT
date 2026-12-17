@@ -628,12 +628,17 @@ int main(int argc, char** argv) {
             }
         }
 
+        slm::RunOptions target_opts = opts;
+        if (!draft_model_path.empty() && opts.draft_stages == 0) {
+            // Separate --draft-model owns --draft-head-mode; target only verifies with its own head_mode.
+            target_opts.draft_head_mode = "auto";
+        }
         std::unique_ptr<slm::InferenceEngine> engine;
         if (backend == "cpu") {
-            engine = std::make_unique<slm::CpuAvx512Engine>(slm_file, opts);
+            engine = std::make_unique<slm::CpuAvx512Engine>(slm_file, target_opts);
         } else if (backend == "cuda") {
             auto cu_p = resolve_cu_path(cu_path_str);
-            engine = std::make_unique<slm::CudaSm89Engine>(slm_file, opts, cu_p);
+            engine = std::make_unique<slm::CudaSm89Engine>(slm_file, target_opts, cu_p);
         } else {
             throw std::runtime_error("Unsupported --backend: " + backend + " (expected cpu or cuda)");
         }
@@ -650,7 +655,8 @@ int main(int argc, char** argv) {
             if (opts.draft_head_mode != "auto") {
                 draft_opts.head_mode = opts.draft_head_mode;
             }
-            if (draft_slm_file.header().head_dim != 128 && draft_opts.kv_mode == "kvhist20") {
+            if (draft_opts.kv_mode == "kvhist20" &&
+                (draft_slm_file.header().head_dim != 128 || !(draft_slm_file.header().flags & slm::kFlagHasKvHist))) {
                 draft_opts.kv_mode = "fp16";
             }
             if (backend == "cpu") {

@@ -139,6 +139,7 @@ def _sample_gpu_telemetry() -> dict[str, Any]:
         timeout=10,
         check=False,
     )
+    self_pid = str(os.getpid())
     compute_procs: list[str] = []
     if pmon.returncode == 0:
         for line in pmon.stdout.splitlines():
@@ -146,7 +147,7 @@ def _sample_gpu_telemetry() -> dict[str, Any]:
             if not s or s.startswith("#"):
                 continue
             cols = s.split()
-            if len(cols) >= 3 and cols[2] == "C":
+            if len(cols) >= 3 and cols[2] == "C" and cols[1] != self_pid:
                 compute_procs.append(s)
 
     ollama_vram = 0
@@ -419,6 +420,17 @@ def _run_gemm_parity(slm_path: Path, prompt_ids: list[int]) -> dict[str, Any]:
     return out
 
 
+def _parity_result_passed(res: dict[str, Any], *, min_cosine: float = 0.99999) -> bool:
+    pv = res["full_vs_pytorch_fp32"]
+    tamper = res.get("tamper_test")
+    return bool(
+        res.get("sha256_verified", False)
+        and int(pv["greedy_match_count"]) == int(pv["greedy_total"])
+        and float(pv["cosine"]) >= min_cosine
+        and (tamper is None or bool(tamper.get("passed", False)))
+    )
+
+
 def _run_14b_3way_parity(
     ckpt_dir: Path,
     slm_path: Path,
@@ -443,6 +455,7 @@ def _run_14b_3way_parity(
         bare_env=True,
         threads=threads,
     )
+    cuda_res["passed"] = _parity_result_passed(cuda_res)
     assert cuda_res["passed"], f"Qwen3-14B CUDA parity failed: {json.dumps(cuda_res, indent=2)}"
 
     # Extract exact prompt_ids & run CUDA kvhist20 smoke + GEMV-vs-GEMM parity
@@ -471,9 +484,6 @@ def _run_14b_3way_parity(
     if proc_kv.returncode != 0:
         raise RuntimeError(f"Qwen3-14B kvhist20 failed: {proc_kv.stderr}")
     kv_out = json.loads(proc_kv.stdout)
-    kv_match = sum(
-        1 for a, b in zip(kv_out["generated_ids"], cuda_res["exact_fp32_pytorch_parity"]["cli_generated_ids_first16"]) if int(a) == int(b)
-    )
 
     # 2. CPU AVX-512 FP32 128/128 exact parity against the SAME PyTorch FP32 reference!
     # Recompute exact FP32 PyTorch prompt logits & 128 greedy IDs once on GPU (~15s), then compare CPU AVX-512 output!
@@ -490,6 +500,8 @@ def _run_14b_3way_parity(
     del ref_model
     gc.collect()
     torch.cuda.empty_cache()
+
+    kv_match = sum(1 for a, b in zip(kv_out["generated_ids"], pt_ids[: len(kv_out["generated_ids"])], strict=True) if int(a) == int(b))
 
     with tempfile.TemporaryDirectory(prefix="slm_q3_14b_cpu_") as td:
         cpu_logits_bin = Path(td) / "cpu_logits.bin"
@@ -577,6 +589,7 @@ def run_parity_stage(ptq_results: dict[str, dict[str, Any]], *, wait_gpu_timeout
             check_kvhist_mips=False,
             bare_env=True,
         )
+        cuda0["passed"] = _parity_result_passed(cuda0)
         assert cuda0["passed"], f"Qwen3-0.6B CUDA parity failed: {cuda0}"
 
         with safe_open(str(ckpt0 / "fp16_parity_refs.safetensors"), framework="pt", device="cpu") as pf:
@@ -620,6 +633,7 @@ def run_parity_stage(ptq_results: dict[str, dict[str, Any]], *, wait_gpu_timeout
             bare_env=True,
             threads=8,
         )
+        cpu0["passed"] = _parity_result_passed(cpu0)
         assert cpu0["passed"], f"Qwen3-0.6B CPU AVX-512 parity failed: {cpu0}"
         parity["qwen3_0p6b"] = {
             "cuda_sm89": cuda0,
@@ -627,11 +641,13 @@ def run_parity_stage(ptq_results: dict[str, dict[str, Any]], *, wait_gpu_timeout
             "cuda_mips10_ok": True,
             "cpu_avx512_fp32": cpu0,
         }
+        c0_pv = cuda0["full_vs_pytorch_fp32"]
+        u0_pv = cpu0["full_vs_pytorch_fp32"]
         print(
-            f"[parity:0p6b] PASS: CUDA={cuda0['exact_fp32_pytorch_parity']['greedy_exact_match']} "
-            f"(cos={cuda0['exact_fp32_pytorch_parity']['next_token_logit_cosine']}), "
-            f"CPU={cpu0['exact_fp32_pytorch_parity']['greedy_exact_match']} "
-            f"(cos={cpu0['exact_fp32_pytorch_parity']['next_token_logit_cosine']})",
+            f"[parity:0p6b] PASS: CUDA={c0_pv['greedy_match_count']}/{c0_pv['greedy_total']} "
+            f"(cos={c0_pv['cosine']}), "
+            f"CPU={u0_pv['greedy_match_count']}/{u0_pv['greedy_total']} "
+            f"(cos={u0_pv['cosine']})",
             flush=True,
         )
 
@@ -653,14 +669,16 @@ def run_parity_stage(ptq_results: dict[str, dict[str, Any]], *, wait_gpu_timeout
             check_kvhist_mips=False,
             bare_env=True,
         )
+        cuda1["passed"] = _parity_result_passed(cuda1)
         assert cuda1["passed"], f"Qwen3-1.7B CUDA parity failed: {cuda1}"
         with safe_open(str(ckpt1 / "fp16_parity_refs.safetensors"), framework="pt", device="cpu") as pf:
             pids1 = [int(x) for x in pf.get_tensor("input_ids")[0, :8].tolist()]
         gemm1 = _run_gemm_parity(slm1, pids1)
         parity["qwen3_1p7b"] = {"cuda_sm89": cuda1, "cuda_verify_gemm_parity": gemm1}
+        c1_pv = cuda1["full_vs_pytorch_fp32"]
         print(
-            f"[parity:1p7b] PASS: CUDA={cuda1['exact_fp32_pytorch_parity']['greedy_exact_match']} "
-            f"(cos={cuda1['exact_fp32_pytorch_parity']['next_token_logit_cosine']})",
+            f"[parity:1p7b] PASS: CUDA={c1_pv['greedy_match_count']}/{c1_pv['greedy_total']} "
+            f"(cos={c1_pv['cosine']})",
             flush=True,
         )
 
@@ -671,9 +689,10 @@ def run_parity_stage(ptq_results: dict[str, dict[str, Any]], *, wait_gpu_timeout
         print("[parity:14b] Running 3-way 128/128 exact parity (CUDA sm_89 + CPU AVX-512 + kvhist20) ...", flush=True)
         p14 = _run_14b_3way_parity(ckpt14, slm14, n_predict=128, prompt_len=16, threads=8)
         parity["qwen3_14b"] = p14
+        c14_pv = p14["cuda_sm89"]["full_vs_pytorch_fp32"]
         print(
-            f"[parity:14b] PASS: CUDA={p14['cuda_sm89']['exact_fp32_pytorch_parity']['greedy_exact_match']} "
-            f"(cos={p14['cuda_sm89']['exact_fp32_pytorch_parity']['next_token_logit_cosine']}), "
+            f"[parity:14b] PASS: CUDA={c14_pv['greedy_match_count']}/{c14_pv['greedy_total']} "
+            f"(cos={c14_pv['cosine']}), "
             f"CPU={p14['cpu_avx512_fp32']['greedy_exact_match']} "
             f"(cos={p14['cpu_avx512_fp32']['next_token_logit_cosine']})",
             flush=True,
