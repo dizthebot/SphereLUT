@@ -65,7 +65,9 @@ CLI_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-cli.exe"
 LLAMA_SERVER_EXE = Path(r"C:\Tools\llama.cpp\llama-server.exe")
 V22_DIR = REPO_ROOT / "results" / "v2_2"
 DEFAULT_TARGET_SLM = V22_DIR / "ckpt_qwen3_14b_k4_5st_qat" / "qwen3_14b_k4_5st_2.56b_qat.slm"
-DEFAULT_DRAFT_SLM = V22_DIR / "ckpt_qwen3_0p6b_k4_8st_distill14b" / "qwen3_0p6b_k4_8st_4.06b_distill14b.slm"
+# Empirically locked via M2b head-to-head A/B: 8x K(4) PTQ outperforms off-policy hybrid-corpus distillation
+# on ChatML/CRANE (+3.7 pp) and GSM8K (+2.2 pp) against the locked Qwen3-14B QAT target (0 mismatches).
+DEFAULT_DRAFT_SLM = V22_DIR / "ckpt_qwen3_0p6b_k4_8st_ptq" / "qwen3_0p6b_k4_8st_4.06b.slm"
 DEFAULT_M2_GATE = V22_DIR / "m2_post_qat_parity_resweep_smoke.json"
 DEFAULT_GGUF_MANIFEST = V22_DIR / "v22_models_gguf_manifest.json"
 DEFAULT_EVAL_STATE = Path(r"C:\Antigravity\Research\lattice_llm_frontier\cache\v2_2\eval_state")

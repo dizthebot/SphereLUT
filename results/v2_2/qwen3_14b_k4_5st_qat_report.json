@@ -1,0 +1,41 @@
+{
+  "schema_version": "spherelut_v2_2_qwen3_14b_qat_v1",
+  "generated_utc": "2026-12-19T03:30:29.571442+00:00",
+  "model_id": "Qwen/Qwen3-14B",
+  "selected_recipe": "parked_L0_L3_group_ste_plus_64step_global_fp8_p_final",
+  "promoted_from_m2a": true,
+  "ckpt_dir": "c:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_qat",
+  "slm_path": "c:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_14b_k4_5st_qat\\qwen3_14b_k4_5st_2.56b_qat.slm",
+  "slm_size_gib": 6.841,
+  "slm_sha256": "8c31588519d009145f555057ac1fcfecb12634a556bbed342d6365e5f507eeb2",
+  "packed_body_gib": 3.9413,
+  "packed_total_gib": 6.8393,
+  "gpu_weight_vram_gib": 5.3903,
+  "peak_vram_gib": 12.012,
+  "codebook_max_drift": 0.0,
+  "dense_vs_packed_l0_max_abs_diff": 0.0,
+  "val_kl_ptq_start": 0.142355,
+  "val_kl_after_parked4": 0.093735,
+  "val_kl_end": 0.109784,
+  "val_ce_end": 1.945866,
+  "wt2_ppl": 9.515,
+  "wt2_ppl_c2048_half": 8.4991,
+  "c4_ppl_64": 14.3067,
+  "delta_wt2_vs_bf16": 0.8674,
+  "delta_c4_vs_bf16": 1.0678,
+  "bf16_ref_ppl": {
+    "wt2_ppl": 8.6476,
+    "wt2_ppl_c2048_half": 7.6576,
+    "c4_ppl_64": 13.2389,
+    "wall_s": 241.6
+  },
+  "ptq_only_ppl": {
+    "wt2_ppl": 10.4113,
+    "wt2_ppl_c2048_half": 9.2409,
+    "c4_ppl_64": 15.3303,
+    "wall_s": 268.3,
+    "delta_wt2_vs_bf16": 1.7637,
+    "delta_c4_vs_bf16": 2.0914
+  },
+  "parked_4of40_resume_sha256_preserved": "8fb0ead4433c8d3ab6a9be8f7d7059c68286d083d641399ee698c20dd4a99bb6"
+}

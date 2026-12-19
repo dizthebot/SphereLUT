@@ -77,3 +77,24 @@ def test_grade_math500_response_end_to_end() -> None:
     )
     assert r["ok"] is True
     assert r["pred"] == "\\frac{14}{3}"
+
+
+def test_extract_boxed_unclosed_think_returns_none() -> None:
+    # Truncated mid-thought scratchpad must NEVER receive credit (strict visible-answer-only)
+    text = "<think>Let me guess \\boxed{42} and keep checking the boundary..."
+    assert extract_boxed_answer(text) is None
+    r = grade_math500_response(text, "42")
+    assert r["ok"] is False
+    assert r["pred"] is None
+
+
+def test_extract_boxed_closed_think_without_visible_answer_returns_none() -> None:
+    text = "<think>Maybe the answer is \\boxed{42}.</think>\n   "
+    assert extract_boxed_answer(text) is None
+    assert grade_math500_response(text, "42")["ok"] is False
+
+
+def test_extract_boxed_stray_close_think_uses_visible_tail() -> None:
+    text = "Scratchpad guess \\boxed{999}</think>\nThe final answer is $\\boxed{42}$."
+    assert extract_boxed_answer(text) == "42"
+    assert grade_math500_response(text, "42")["ok"] is True

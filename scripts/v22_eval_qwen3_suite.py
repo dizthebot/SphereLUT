@@ -76,7 +76,10 @@ LOCKED_TC_PATH = V21_DIR / "locked_tool_calling_64.jsonl"
 DEFAULT_GGUF_MANIFEST = V22_DIR / "v22_models_gguf_manifest.json"
 DEFAULT_M2_GATE = V22_DIR / "m2_post_qat_parity_resweep_smoke.json"
 DEFAULT_TARGET_SLM = V22_DIR / "ckpt_qwen3_14b_k4_5st_qat" / "qwen3_14b_k4_5st_2.56b_qat.slm"
-DEFAULT_DRAFT_SLM = V22_DIR / "ckpt_qwen3_0p6b_k4_8st_distill14b" / "qwen3_0p6b_k4_8st_4.06b_distill14b.slm"
+# Empirically locked via M2b head-to-head A/B: Qwen3-0.6B is already strong-to-weak distilled by Qwen,
+# so 8x K(4) PTQ beats off-policy hybrid-corpus distillation on ChatML/CRANE (+3.7 pp) & GSM8K (+2.2 pp)
+# with 0 greedy mismatches and identical 7.299 GiB combined VRAM.
+DEFAULT_DRAFT_SLM = V22_DIR / "ckpt_qwen3_0p6b_k4_8st_ptq" / "qwen3_0p6b_k4_8st_4.06b.slm"
 DEFAULT_STATE_DIR = Path(r"C:\Antigravity\Research\lattice_llm_frontier\cache\v2_2\eval_state")
 DEFAULT_OUT_JSON = V22_DIR / "v220_qwen3_scorecard.json"
 DEFAULT_OUT_MD = V22_DIR / "v220_qwen3_scorecard.md"
@@ -481,6 +484,103 @@ def _build_server_cmd(
     return cmd, np_slots, False
 
 
+def _select_stratified_math500(items: list[dict[str, Any]], n_target: int) -> list[dict[str, Any]]:
+    """Deterministic level-stratified MATH-500 subset (`n_target // 5` per level 1..5).
+
+    When `n_target == 100` (`20/level`), this is an exact mathematical superset of M2a's
+    `N=50` (`10/level`) smoke subset because `(2*i * L) // 20 == (i * L) // 10`.
+    """
+    if n_target <= 0 or n_target >= len(items):
+        return items
+    per_lvl = max(1, n_target // 5)
+    out: list[dict[str, Any]] = []
+    for lvl in (1, 2, 3, 4, 5):
+        bucket = [m for m in items if int(m["level"]) == lvl]
+        take = min(per_lvl, len(bucket))
+        for i in range(take):
+            out.append(bucket[(i * len(bucket)) // take])
+    return out
+
+
+def _probe_bf16_np16_or_fallback(
+    bf16_gguf: Path,
+    math_items: list[dict[str, Any]],
+    *,
+    fallback_ngl: int = 10,
+    fallback_np: int = 12,
+    fallback_tps: float = 26.73,
+) -> tuple[int, int, dict[str, Any]]:
+    """Run a ~30-45s check of `-ngl 10 -np 16` before `bf16_ref`; adopt if faster than `-np 12`."""
+    cand_ngl, cand_np = 10, 16
+    ctx_tot = 6144 * cand_np
+    port = _free_port()
+    cmd = [
+        str(LLAMA_SERVER_EXE),
+        "-m", str(bf16_gguf),
+        "-ngl", str(cand_ngl),
+        "-fa", "on",
+        "--jinja",
+        "--reasoning-format", "deepseek",
+        "-ctk", "f16",
+        "-ctv", "f16",
+        "-c", str(ctx_tot),
+        "-np", str(cand_np),
+        "--no-cache-prompt",
+        "--host", "127.0.0.1",
+        "--port", str(port),
+    ]
+    print(f"[eval:bf16_ref] Running 30s batched probe (ngl={cand_ngl}, np={cand_np}) vs proven np={fallback_np} ({fallback_tps:.2f} tok/s) ...", flush=True)
+    try:
+        with _ManagedServer(cmd, port, "bf16_probe_np16", startup_timeout_s=240.0) as cli:
+            cli.post_chat({
+                "messages": [
+                    {"role": "system", "content": MATH500_SYSTEM},
+                    {"role": "user", "content": math_items[0]["problem"]},
+                ],
+                "chat_template_kwargs": {"enable_thinking": True},
+                "max_tokens": 16,
+                "temperature": 0.0,
+            })
+            wave = math_items[1 : 1 + cand_np]
+
+            def _one(it: dict[str, Any]) -> int:
+                r = cli.post_chat({
+                    "messages": [
+                        {"role": "system", "content": MATH500_SYSTEM},
+                        {"role": "user", "content": it["problem"]},
+                    ],
+                    "chat_template_kwargs": {"enable_thinking": True},
+                    "max_tokens": 128,
+                    "temperature": 0.0,
+                })
+                return int(r.get("usage", {}).get("completion_tokens", 0))
+
+            t0 = time.perf_counter()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=cand_np) as ex:
+                toks = sum(ex.map(_one, wave))
+            dt = time.perf_counter() - t0
+            agg_tps = toks / max(dt, 1e-6)
+            adopted = agg_tps > (fallback_tps + 1.0)
+            info = {
+                "candidate_ngl": cand_ngl,
+                "candidate_np": cand_np,
+                "aggregate_tok_per_s": round(agg_tps, 2),
+                "baseline_np12_tok_per_s": fallback_tps,
+                "adopted": adopted,
+                "wall_s": round(dt, 2),
+            }
+            print(
+                f"[eval:bf16_ref] np=16 probe: {agg_tps:.2f} agg tok/s in {dt:.1f}s -> "
+                f"{'ADOPTED ngl=10 np=16' if adopted else f'KEEPING proven ngl={fallback_ngl} np={fallback_np}'}",
+                flush=True,
+            )
+            return (cand_ngl, cand_np, info) if adopted else (fallback_ngl, fallback_np, info)
+    except Exception as exc:
+        info = {"candidate_ngl": cand_ngl, "candidate_np": cand_np, "adopted": False, "error": str(exc)}
+        print(f"[eval:bf16_ref] np=16 probe failed ({exc}); keeping proven ngl={fallback_ngl} np={fallback_np}", flush=True)
+        return fallback_ngl, fallback_np, info
+
+
 def _run_engine_suites(
     engine_id: str,
     suites: list[str],
@@ -496,12 +596,20 @@ def _run_engine_suites(
     gguf_manifest: dict[str, Any],
     bf16_ngl: int,
     bf16_np: int,
+    bf16_math500_n: int = 100,
 ) -> None:
+    math_target_items = (
+        _select_stratified_math500(datasets_map["math_500"], bf16_math500_n)
+        if engine_id == "bf16_ref"
+        else datasets_map["math_500"]
+    )
     # Check if any work remains for this engine before launching server
     needs_work = False
     for sk in suites:
         cache = _load_suite_cache(state_dir, engine_id, sk)
-        if len(cache) < len(datasets_map[sk]):
+        target_items = math_target_items if sk == "math_500" else datasets_map[sk]
+        kfn = (lambda it: str(it["name"])) if sk == "json_50" else (lambda it: str(it["id"]))
+        if any(kfn(it) not in cache for it in target_items):
             needs_work = True
             break
     if engine_id == "spherelut_v22" and "math_500" in suites:
@@ -772,7 +880,7 @@ def _run_engine_suites(
                     "reasoning_sha16": hashlib.sha256(reasoning.encode("utf-8")).hexdigest()[:16],
                 }
 
-            math_unconstrained = _exec_suite("math_500", datasets_map["math_500"], _math)
+            math_unconstrained = _exec_suite("math_500", math_target_items, _math)
 
             # SphereLUT Secondary MATH-500: Deterministic max_think_tokens=3072 Jump-Forward cutoff
             # Exact T=0 equivalence: copy non-exceeding items (< 3070 think tokens & stop & non-empty),
@@ -873,6 +981,8 @@ def build_scorecard(
     *,
     gguf_manifest: dict[str, Any],
     bf16_spotcheck: dict[str, Any] | None,
+    bf16_math500_n: int = 100,
+    bf16_np16_probe: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     engines_raw: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
     for eng in ALL_ENGINES:
@@ -944,25 +1054,35 @@ def build_scorecard(
                 "p_value_gt_0": round(float(boot["p_value_gt_0"]), 5),
             }
 
-        if "math_500" in raw and len(raw["math_500"]) == len(datasets_map["math_500"]):
-            items = datasets_map["math_500"]
-            flags = [bool(raw["math_500"][it["id"]]["ok"]) for it in items]
-            n_len = sum(1 for it in items if raw["math_500"][it["id"]].get("finish_reason") == "length")
-            mean_tok = sum(int(raw["math_500"][it["id"]].get("completion_tokens", 0)) for it in items) / len(items)
-            es["math_500"] = {
-                **_summarize_binary(flags),
-                "n_hit_max_tokens_4096": n_len,
-                "mean_completion_tokens": round(mean_tok, 1),
-            }
+        if "math_500" in raw:
+            m_items = (
+                _select_stratified_math500(datasets_map["math_500"], bf16_math500_n)
+                if eng == "bf16_ref" and len(raw["math_500"]) < len(datasets_map["math_500"])
+                else datasets_map["math_500"]
+            )
+            if all(it["id"] in raw["math_500"] for it in m_items):
+                flags = [bool(raw["math_500"][it["id"]]["ok"]) for it in m_items]
+                non_t = [bool(raw["math_500"][it["id"]]["ok"]) for it in m_items if raw["math_500"][it["id"]].get("finish_reason") != "length"]
+                n_len = len(m_items) - len(non_t)
+                mean_tok = sum(int(raw["math_500"][it["id"]].get("completion_tokens", 0)) for it in m_items) / len(m_items)
+                es["math_500"] = {
+                    **_summarize_binary(flags),
+                    "subset": f"stratified_{len(m_items)}_20_per_level" if len(m_items) < len(datasets_map["math_500"]) else "full_500",
+                    "non_truncated": _summarize_binary(non_t) if non_t else None,
+                    "n_hit_max_tokens_4096": n_len,
+                    "mean_completion_tokens": round(mean_tok, 1),
+                }
 
         if "math_500_cutoff3072" in raw and len(raw["math_500_cutoff3072"]) == len(datasets_map["math_500"]):
             items = datasets_map["math_500"]
             flags3 = [bool(raw["math_500_cutoff3072"][it["id"]]["ok"]) for it in items]
+            non_t3 = [bool(raw["math_500_cutoff3072"][it["id"]]["ok"]) for it in items if raw["math_500_cutoff3072"][it["id"]].get("finish_reason") != "length"]
             n_cut = sum(1 for it in items if raw["math_500_cutoff3072"][it["id"]].get("crane_forced_cutoff"))
             n_spot = sum(1 for it in items if raw["math_500_cutoff3072"][it["id"]].get("rerun_reason") == "invariance_spotcheck")
             n_spot_ok = sum(1 for it in items if raw["math_500_cutoff3072"][it["id"]].get("spotcheck_bit_exact"))
             es["math_500_cutoff3072"] = {
                 **_summarize_binary(flags3),
+                "non_truncated": _summarize_binary(non_t3) if non_t3 else None,
                 "n_forced_cutoffs": n_cut,
                 "invariance_spotcheck_exact": f"{n_spot_ok}/{n_spot}",
             }
@@ -985,16 +1105,31 @@ def build_scorecard(
             ("crane_64", "crane_ok"),
             ("math_500", "ok"),
         ):
-            items = datasets_map[sk]
-            if sk in sl_raw and sk in oraw and len(sl_raw[sk]) == len(items) and len(oraw[sk]) == len(items):
-                kfn = (lambda it: str(it["name"])) if sk == "json_50" else (lambda it: str(it["id"]))
+            items = (
+                _select_stratified_math500(datasets_map["math_500"], bf16_math500_n)
+                if sk == "math_500" and other == "bf16_ref" and len(oraw.get("math_500", {})) < len(datasets_map["math_500"])
+                else datasets_map[sk]
+            )
+            kfn = (lambda it: str(it["name"])) if sk == "json_50" else (lambda it: str(it["id"]))
+            if sk in sl_raw and sk in oraw and all(kfn(it) in sl_raw[sk] for it in items) and all(kfn(it) in oraw[sk] for it in items):
                 sl_f = [bool(sl_raw[sk][kfn(it)][field]) for it in items]
                 ot_f = [bool(oraw[sk][kfn(it)][field]) for it in items]
                 boot = _paired_bootstrap_acc_diff([int(x) for x in ot_f], [int(x) for x in sl_f], n_boot=5000, seed=20261217)
                 comp[sk] = {
+                    "n_paired": len(items),
                     "spherelut_minus_other_pp": round(float(boot["delta_pp"]), 2),
                     "ci95_pp": [round(float(boot["ci95_lo_pp"]), 2), round(float(boot["ci95_hi_pp"]), 2)],
                     "mcnemar_exact_p": round(float(mcnemar_exact_p(ot_f, sl_f)), 6),
+                }
+            if sk == "math_500" and "math_500_cutoff3072" in sl_raw and sk in oraw and all(kfn(it) in sl_raw["math_500_cutoff3072"] for it in items) and all(kfn(it) in oraw[sk] for it in items):
+                sl3_f = [bool(sl_raw["math_500_cutoff3072"][kfn(it)]["ok"]) for it in items]
+                ot_f = [bool(oraw[sk][kfn(it)]["ok"]) for it in items]
+                boot3 = _paired_bootstrap_acc_diff([int(x) for x in ot_f], [int(x) for x in sl3_f], n_boot=5000, seed=20261217)
+                comp["math_500_cutoff3072_vs_other_unconstrained"] = {
+                    "n_paired": len(items),
+                    "spherelut3072_minus_other_pp": round(float(boot3["delta_pp"]), 2),
+                    "ci95_pp": [round(float(boot3["ci95_lo_pp"]), 2), round(float(boot3["ci95_hi_pp"]), 2)],
+                    "mcnemar_exact_p": round(float(mcnemar_exact_p(ot_f, sl3_f)), 6),
                 }
         paired_vs_spherelut[other] = comp
 
@@ -1003,6 +1138,8 @@ def build_scorecard(
         "generated_utc": datetime.now(timezone.utc).isoformat(),
         "gguf_manifest_source": gguf_manifest.get("source_family"),
         "bf16_gguf_vs_pytorch_spotcheck": bf16_spotcheck,
+        "bf16_np16_probe": bf16_np16_probe,
+        "bf16_math500_policy": f"stratified_{bf16_math500_n}" if 0 < bf16_math500_n < 500 else "full_500",
         "engines": engines_summary,
         "paired_spherelut_vs_baselines": paired_vs_spherelut,
     }
@@ -1038,7 +1175,11 @@ def write_scorecard_md(scorecard: dict[str, Any], out_md: Path) -> None:
         tc = es.get("tool_calling_64") or {}
         cr = es.get("crane_64") or {}
         cr_s = f"{cr['strict_json']['accuracy_pct']:.1f}% -> {cr['crane_phased']['accuracy_pct']:.1f}% (`+{cr['recovery_pp']:.1f} pp`)" if cr else "—"
-        m5 = _fb(es.get("math_500"))
+        m5_d = es.get("math_500")
+        m5 = _fb(m5_d)
+        if m5_d and m5_d.get("non_truncated"):
+            nt = m5_d["non_truncated"]
+            m5 += f" [non-trunc: {nt['n_correct']}/{nt['n_total']} ({nt['accuracy_pct']:.1f}%)]"
         if "math_500_cutoff3072" in es:
             c3 = es["math_500_cutoff3072"]
             m5 += f" / 3072-JF: {c3['n_correct']}/{c3['n_total']} ({c3['accuracy_pct']:.2f}%)"
@@ -1064,8 +1205,10 @@ def main() -> None:
     ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
     ap.add_argument("--out-json", type=Path, default=DEFAULT_OUT_JSON)
     ap.add_argument("--out-md", type=Path, default=DEFAULT_OUT_MD)
-    ap.add_argument("--bf16-ngl", type=int, default=14)
-    ap.add_argument("--bf16-np", type=int, default=2)
+    ap.add_argument("--bf16-ngl", type=int, default=10)
+    ap.add_argument("--bf16-np", type=int, default=12)
+    ap.add_argument("--bf16-math500-n", type=int, default=100, help="Stratified MATH-500 subset size for bf16_ref (100=20/level; 500=full)")
+    ap.add_argument("--bf16-probe-np16", action=argparse.BooleanOptionalAction, default=True, help="Run 30s -np 16 check before bf16_ref")
     ap.add_argument("--spotcheck-bf16", action="store_true", help="Run BF16 GGUF vs PyTorch spot-check first")
     ap.add_argument("--aggregate-only", action="store_true")
     args = ap.parse_args()
@@ -1096,10 +1239,27 @@ def main() -> None:
         _atomic_write_json(spot_path, bf16_spot)
         assert bf16_spot["passed"], f"BF16 GGUF spot-check vs PyTorch failed: {bf16_spot}"
 
+    bf16_np16_probe: dict[str, Any] | None = None
+    np16_path = args.state_dir / "bf16_np16_probe.json"
+    if np16_path.is_file():
+        bf16_np16_probe = json.loads(np16_path.read_text(encoding="utf-8"))
+
     if not args.aggregate_only:
         engines = [e.strip() for e in args.engines.split(",") if e.strip()]
         suites = [s.strip() for s in args.suites.split(",") if s.strip()]
+        eff_bf16_ngl = int(args.bf16_ngl)
+        eff_bf16_np = int(args.bf16_np)
         for eng in engines:
+            if eng == "bf16_ref" and args.bf16_probe_np16 and bf16_np16_probe is None:
+                bf16_gguf = Path(gguf_manifest["models"]["bf16_ref"]["local_path"])
+                eff_bf16_ngl, eff_bf16_np, bf16_np16_probe = _probe_bf16_np16_or_fallback(
+                    bf16_gguf, datasets_map["math_500"], fallback_ngl=eff_bf16_ngl, fallback_np=eff_bf16_np
+                )
+                _atomic_write_json(np16_path, bf16_np16_probe)
+            elif eng == "bf16_ref" and bf16_np16_probe and bf16_np16_probe.get("adopted"):
+                eff_bf16_ngl = int(bf16_np16_probe["candidate_ngl"])
+                eff_bf16_np = int(bf16_np16_probe["candidate_np"])
+
             _run_engine_suites(
                 eng,
                 suites,
@@ -1112,15 +1272,30 @@ def main() -> None:
                 draft_k=draft_k,
                 draft_head_mode=draft_head_mode,
                 gguf_manifest=gguf_manifest,
-                bf16_ngl=args.bf16_ngl,
-                bf16_np=args.bf16_np,
+                bf16_ngl=eff_bf16_ngl,
+                bf16_np=eff_bf16_np,
+                bf16_math500_n=args.bf16_math500_n,
             )
             # Incrementally refresh scorecard after each engine finishes
-            sc = build_scorecard(args.state_dir, datasets_map, gguf_manifest=gguf_manifest, bf16_spotcheck=bf16_spot)
+            sc = build_scorecard(
+                args.state_dir,
+                datasets_map,
+                gguf_manifest=gguf_manifest,
+                bf16_spotcheck=bf16_spot,
+                bf16_math500_n=args.bf16_math500_n,
+                bf16_np16_probe=bf16_np16_probe,
+            )
             _atomic_write_json(args.out_json, sc)
             write_scorecard_md(sc, args.out_md)
 
-    sc = build_scorecard(args.state_dir, datasets_map, gguf_manifest=gguf_manifest, bf16_spotcheck=bf16_spot)
+    sc = build_scorecard(
+        args.state_dir,
+        datasets_map,
+        gguf_manifest=gguf_manifest,
+        bf16_spotcheck=bf16_spot,
+        bf16_math500_n=args.bf16_math500_n,
+        bf16_np16_probe=bf16_np16_probe,
+    )
     _atomic_write_json(args.out_json, sc)
     write_scorecard_md(sc, args.out_md)
     print(f"[eval] Wrote scorecard -> {args.out_json} & {args.out_md}", flush=True)

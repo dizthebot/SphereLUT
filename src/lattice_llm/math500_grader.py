@@ -105,13 +105,25 @@ _UNIT_WORDS = (
 
 
 def extract_boxed_answer(text: str) -> str | None:
-    """Extract the last balanced `\\boxed{...}` (or `\\fbox{...}`) span from model output."""
+    """Extract the last balanced `\\boxed{...}` (or `\\fbox{...}`) span from visible post-`</think>` output.
+
+    Enforces strict visible-answer-only grading across all engines: strips closed `<think>...</think>`
+    blocks, strips any unclosed `<think>...` scratchpad tail, and if a stray `</think>` closing tag
+    is present takes only the visible suffix after the final `</think>`, with zero fallback into
+    scratchpad reasoning text.
+    """
     if not text:
         return None
-    # Strip any leaked <think>...</think> block so we grade the final visible answer first,
-    # falling back to full text only if no boxed answer exists outside <think>.
     visible = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-    for candidate_text in (visible, text):
+    if "<think>" in visible:
+        visible = re.sub(r"<think>.*$", "", visible, flags=re.DOTALL)
+    if "</think>" in visible:
+        visible = visible.rsplit("</think>", 1)[1]
+    visible = visible.strip()
+    if not visible:
+        return None
+
+    for candidate_text in (visible,):
         spans: list[str] = []
         for macro in ("\\boxed", "\\fbox"):
             idx = 0

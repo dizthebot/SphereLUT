@@ -1,0 +1,152 @@
+{
+  "schema_version": "spherelut_v2_2_qwen3_0p6b_draft_distill14b_v1",
+  "generated_utc": "2026-12-19T04:18:21.554382+00:00",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "model_rev": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "stages": 8,
+  "bpd_eff": 4.0625,
+  "quiescence_preflight": {
+    "passed": true,
+    "sample_gap_s": 3.5,
+    "sample_1": {
+      "timestamp_utc": "2026-12-19T04:03:00.507689+00:00",
+      "util_gpu_pct": 2.0,
+      "cur_sm_mhz": 210.0,
+      "max_sm_mhz": 3135.0,
+      "power_w": 11.1,
+      "used_mib": 1211.0,
+      "free_mib": 14851.0,
+      "total_mib": 16376.0,
+      "compute_procs": [],
+      "ollama_size_vram_bytes": 0
+    },
+    "sample_2": {
+      "timestamp_utc": "2026-12-19T04:03:04.153348+00:00",
+      "util_gpu_pct": 2.0,
+      "cur_sm_mhz": 210.0,
+      "max_sm_mhz": 3135.0,
+      "power_w": 11.66,
+      "used_mib": 1211.0,
+      "free_mib": 14851.0,
+      "total_mib": 16376.0,
+      "compute_procs": [],
+      "ollama_size_vram_bytes": 0
+    }
+  },
+  "stage1_bf16_distill": {
+    "before": {
+      "val_kl_7b": 0.85343,
+      "val_ce": 2.50658,
+      "val_top1_agree_7b": 0.66945,
+      "val_tokens": 32736.0
+    },
+    "after": {
+      "val_kl_7b": 0.58276,
+      "val_ce": 2.14816,
+      "val_top1_agree_7b": 0.71408,
+      "val_tokens": 32736.0
+    },
+    "steps": 280,
+    "tokens_trained": 2293760,
+    "wall_s": 444.63
+  },
+  "stage2_ptq_meta": {
+    "kind": "sphere_mstage",
+    "codebook_name": "K4-8st",
+    "use_ldlq": true,
+    "cayley_r2_hessian": {
+      "enabled": true,
+      "layers_accepted": 28,
+      "layers_total": 28,
+      "mean_vo_mse_drop_pct": 0.567
+    },
+    "n_cal_seqs": 64,
+    "seq_slice": 1024,
+    "body_params": 440401920,
+    "bpd_eff_body": 4.0625,
+    "packed_body_gib": 0.2083,
+    "embed_lm_bf16_gib": 0.5796,
+    "packed_total_gib": 0.7879,
+    "peak_vram_gib": 1.472,
+    "resident_vram_gib": 1.472,
+    "wall_s": 232.08
+  },
+  "stage3_packed_ste_qat": {
+    "before": {
+      "val_kl_7b": 0.65334,
+      "val_ce": 2.20342,
+      "val_top1_agree_7b": 0.69205,
+      "val_tokens": 32736.0
+    },
+    "after": {
+      "val_kl_7b": 0.63025,
+      "val_ce": 2.19889,
+      "val_top1_agree_7b": 0.69996,
+      "val_tokens": 32736.0
+    },
+    "steps": 150,
+    "tokens_trained": 1228800,
+    "total_code_flips": 0,
+    "codebook_max_abs_drift": 0.0,
+    "wall_s": 643.5
+  },
+  "wt2": {
+    "ppl": 20.047731975503503,
+    "ppl_second_half": 17.58008220469441,
+    "n_blocks": 146,
+    "n_tokens": 298862,
+    "n_tokens_second_half": 149504
+  },
+  "parity": {
+    "q_proj": 0.0,
+    "k_proj": 0.0,
+    "v_proj": 0.0,
+    "o_proj": 0.0,
+    "gate_proj": 0.0,
+    "up_proj": 0.0,
+    "down_proj": 0.0,
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0
+  },
+  "peak_vram_gib": 6.059,
+  "out_ckpt": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_distill14b",
+  "out_slm": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_distill14b\\qwen3_0p6b_k4_8st_4.06b_distill14b.slm",
+  "out_slm_gib": 0.8115,
+  "out_slm_sha256": "8f31ba9bfe7b3c847b3c7abe12d5edf550585ab65e905529afb87cfb602f2214",
+  "slm_export": {
+    "out_path": "C:\\Antigravity\\SphereLUT\\results\\v2_2\\ckpt_qwen3_0p6b_k4_8st_distill14b\\qwen3_0p6b_k4_8st_4.06b_distill14b.slm",
+    "file_bytes": 871313536,
+    "file_gib": 0.8115,
+    "num_tensors": 518,
+    "sha256": "dd723d4f1bb21ab0fa767bea220b2533a19a5aea25cbe3a7439c977497973632",
+    "is_exact_k4_fwht": true,
+    "has_qk_norm": true,
+    "tied_embeddings": false,
+    "head_dim": 128,
+    "q_dim": 2048,
+    "with_kvhist": false,
+    "with_mips": true,
+    "mips_meta": {
+      "enabled": true,
+      "variant": "OptLR32_K4_1.0b",
+      "rank": 32,
+      "k_stages": 2,
+      "gammas": [
+        1.0,
+        0.75
+      ],
+      "top_k": 512,
+      "rot_mode": "block128_fwht",
+      "index_mib": 23.834,
+      "build_wall_s": 0.6,
+      "parity_probe_recall": {
+        "probe_tokens": 64,
+        "top_k": 512,
+        "top1_in_topk_recall": 1.0
+      }
+    },
+    "wall_s": 2.25
+  },
+  "holdout_manifest_sha256": "21d425fb0f0b06731ea0ce4269640fff0556662f16fc38d4dc2fded75255a1c8",
+  "wall_s": 921.76
+}
