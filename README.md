@@ -2,82 +2,85 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
-    <img alt="SphereLUT and Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime" src="assets/hero-light.svg" width="100%">
+    <img alt="SphereLUT v2.2: Zero-Multiply K(4) Lattice-Native Qwen3-14B & Qwen2.5-7B Runtime" src="assets/hero-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/inSeas0n/SphereLUT/releases/tag/v2.1.0"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Release v2.1.0"></a>
+  <a href="https://github.com/inSeas0n/SphereLUT/releases"><img src="https://img.shields.io/github/v/release/inSeas0n/SphereLUT?style=flat-square&color=01AD57&label=Release" alt="Latest Release"></a>
   <a href="https://doi.org/10.5281/zenodo.25168960"><img src="https://img.shields.io/badge/Concept_DOI-10.5281%2Fzenodo.25168960-01AD57?style=flat-square" alt="Concept DOI"></a>
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/inSeas0n/SphereLUT/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/License-MIT_OR_Apache--2.0-01AD57?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Explorer-jordanendres.com-3085FF?style=flat-square" alt="Interactive Explorer"></a>
-  <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct"><img src="https://img.shields.io/badge/HuggingFace-Qwen2.5--Instruct-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Instruct Checkpoints"></a>
+  <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct"><img src="https://img.shields.io/badge/HuggingFace-Qwen2.5--Instruct-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
 </p>
 
 <!-- fleet:constellation:start -->
 > **[@inSeas0n Research Constellation](https://github.com/inSeas0n)** · [Pillar II · Silicon & ML](https://jordanendres.com/systems) · Related: [`lattice-simd`](https://github.com/inSeas0n/lattice-simd) · [`Cone-RaBitQ`](https://github.com/inSeas0n/Cone-RaBitQ) · [`relu-cone-packing`](https://github.com/inSeas0n/relu-cone-packing) · [Agent Index](llms.txt) · [All 16 Repos](https://github.com/inSeas0n/inSeas0n/blob/main/docs/CATALOG.md)
 <!-- fleet:constellation:end -->
 
-# SphereLUT & SpecGrammarLUT (`v2.1.0`)
+# SphereLUT & SpecGrammarLUT (`v2.2.0`)
 
-**SphereLUT** is a zero-Python C++20 lattice-native LLM runtime (`CUDA sm_89` NVRTC + `Zen 5 AVX-512` + scalar) evaluating Kerdock `K(4)` weights via lookup tables with zero floating-point weight multiplications ([Preprint PDF](https://jordanendres.com/papers/spherelut.pdf)). In `v2.1.0`, pairing `Qwen2.5-7B-Instruct 5x K(4)` (`2.56 bpd`) with a `0.70 GiB` distilled `0.5B-Instruct 8x K(4)` draft, OpenAI `tools`/`tool_choice`, opt-in `--prefix-cache`, Canonical-BPE Byte-DFA + Jump-Forward `F+D`, and Natural-EOS CRANE reaches `384.7 tok/s` tool-calling (`2.05×–3.13×` `llama.cpp`), `28.78×` lower TTFT, and `93.75%` exact tool accuracy with 26 Lean 4.36.0 proofs.
+**SphereLUT** is a zero-Python C++20 lattice-native LLM runtime (`CUDA sm_89` NVRTC + `Zen 5 AVX-512` + scalar) evaluating Kerdock `K(4)` weights via lookup tables with zero floating-point weight multiplications ([Preprint PDF](https://jordanendres.com/papers/spherelut.pdf)). **`v2.2.0`** adds full **Qwen3 Dense** (`0.6B`–`32B`) support — fused per-head `QK-RMSNorm` + RoPE, decoupled `q_dim != H`, tied embeddings, native `<think>`/`</think>` CRANE Jump-Forward, OpenAI `reasoning_content`, and backward-compatible `.slm` v1 flags — anchored by **`Qwen3-14B 5x K(4)` (`2.5625 bpd`) QAT** paired with a **`0.81 GiB` `Qwen3-0.6B 8x K(4)`** draft (`7.30 GiB` active VRAM at 4K FP16-KV), reaching **`231.6 tok/s`** 14B tool-calling (`2.68×–4.30×` `llama.cpp`), **`75.00%`** MATH-500 (`3072-JF`, `+13.0 pp` over BF16 on paired `N=100`), **`93.75%`** exact tools, and **32 audited Lean 4.36.0 theorems** (+ 7 negative controls, 5-kernel Palomar verified).
 
 ### Key Verified Results (RTX 4070 Ti SUPER & Ryzen 7 9800X3D)
 
-| Benchmark / Gate | Baseline (`llama.cpp b12987` / Plain 7B) | **SphereLUT `v2.1.0`** | Verdict |
+| Benchmark / Gate | Baseline (`llama.cpp b12987` / BF16 Ref) | **SphereLUT `v2.2.0`** | Verdict |
 | :--- | :--- | :--- | :--- |
-| **`7B-Instruct` Tools (`64`)** | `BF16`: `96.9%` / `92.2%` · `llama.cpp`: `81–91%` | **`64/64` (`100%`) sch · `60/64` (`93.75%`) exact** | **Beats BF16 & `llama.cpp` · `0` bad BPE** |
-| **`7B-Instruct` Speed (`B=1`)** | Plain: `150.1` / `llama.cpp`: `123.0–187.5` | **`384.7` tools · `249.0` JSON+CRANE · `213.2` chat** | **`2.56×` plain (`2.05–3.13×` `llama.cpp`)** |
-| **4-Turn `--prefix-cache`** | Cache OFF: `1,907.8 ms` (`2,771` tok) | **`66.3 ms` prefill (`0 B` extra VRAM)** | **`28.78×` TTFT (`p=0.0002`) · Lean T5a** |
-| **`7B-Instruct` Reasoning** | `IQ2_XS`: `76.6%` GSM8K · `64.0%` IFEval · `71.9%` CRANE | **`83.93%` GSM8K · `65.06%` IFEval · `96.88%` CRANE** | **`+7.36 pp` GSM8K · `+96.9 pp` · `50/50` JSON** |
-| **Base `7B` `3x/4x/5x K(4)`** | `IQ2_XXS`/`XS`/`Q2_K`: `164–188` GPU / `16–20` CPU | **`304.9` / `249.2` / `215.2` GPU · `39.7–25.9` CPU** | **`1.31–1.62×` GPU · `260.8` base JSON (`3.64×`)** |
-| **Base `3B 8D-MS-128`** | `IQ2_XS`: `257.0` GPU / `40.1` CPU | **`374.49` GPU / `72.59` CPU tok/s** (`0.785 GiB`) | **`1.46×` GPU · `1.81×` CPU · `10.66` WT2** |
-| **Parity, Z3 & Proofs** | FP32 PyTorch & MicroOre v2 Z3 | **`16/16` 128-tok · `4/4` Z3 · `26` Lean + `5` neg** | **`100%` greedy parity · `0` `sorryAx`** |
+| **`Qwen3-14B` Speed (`B=1`, 5r)** | `IQ2_XS`/`Q2_K`/`Q4_K_M`: `106–108` / `93–95` / `66–67` | **`231.6` tools · `149.9` CRANE · `123.5` chat** | **`1.14–4.30×` `llama.cpp` · `42.8–98.8×` BF16 · `0` mm** |
+| **`Qwen3-14B` MATH-500 (`500`)** | `BF16*`: `71.0%` · `Q4_K_M`: `63.6%` · `IQ2_XS`: `56.4%` | **`75.00%` (`3072-JF`) · `96.72%` non-trunc (`53.0%` raw)** | **`+13.0 pp` vs BF16 (`p=0.0024`) · `+11.4 pp` vs `Q4_K_M`** |
+| **`Qwen3-14B` Agent & Reason** | `IQ2_XS`: `89.8%` GSM · `79.9%` IF · `90.6%` TC (`BF16`: `92.2%`) | **`91.21%` GSM · `81.89%` IF · `93.75%` TC (`100%` sch)** | **Beats BF16 on Tools · `78.1%` CRANE · `50/50` JSON** |
+| **`Qwen3-14B` `--prefix-cache`** | Cache OFF: `10,789.4 ms` (`2,771` tok, 4 turns) | **`372.7 ms` follow-up prefill (`0 B` extra VRAM)** | **`28.95×` TTFT speedup · `6.26 / 7.30 GiB` active VRAM** |
+| **`Qwen2.5-7B-Inst` (`v2.1.0`)** | `llama.cpp`: `123–188 tok/s` · `IQ2_XS`: `76.6%` GSM | **`384.7` tools · `249.0` CRANE · `93.75%` TC · `83.9%` GSM** | **`2.05–3.13×` `llama.cpp` · `28.78×` TTFT · `<= 4.50 GiB`** |
+| **Base `7B` / `3B` GPU & CPU** | `IQ2_XS`/`Q2_K`: `164–257` GPU / `16–46` CPU | **`304.9` (7B) / `374.5` (3B) GPU · `39.7` / `72.6` CPU** | **`1.31–1.62×` GPU · `1.59–2.00×` CPU AVX-512** |
+| **Parity, Z3 & Lean 4.36.0** | FP32 PyTorch · MicroOre v2 Z3 · 5 Lean Kernels | **`128/128` 3-way Qwen3 + `16/16` Qwen2.5 · `32` Lean + `7` neg** | **`100%` greedy parity · `0` `sorryAx` · 5-kernel PASS** |
+
+*\*Footprint, Grading & Ablation Notes:* `.slm` v1 retains host-only BF16 `embed_tokens` (`0 GiB` VRAM) and GPU-resident BF16 `lm_head` (`1.45 GiB` on 14B): `Qwen3-14B 5x K(4)` uses **`2.5625 bpd` body**, **`5.39 GiB` GPU weights**, **`6.26 GiB` active VRAM** standalone / **`7.30 GiB`** with `0.6B` draft (`4K FP16-KV`), and **`6.84 GiB` disk** (`IQ2_XS`: `4.37 GiB`, `Q2_K`: `5.36 GiB`, `Q4_K_M`: `8.38 GiB`). `MATH-500` runs at `max_tokens=4096` with strict visible-answer-only grading (`bf16_ref` uses `ADAPTIVE_MATH100`: `N=100` stratified `20/level` L1..L5, verified `3/3` vs PyTorch). Controlled `Qwen3-0.6B` draft ablation locked pure `8x K(4)` PTQ over off-policy distillation (`145.8 vs 142.8 tok/s`, `α=73.1% vs 69.4%`, `0` mismatches); experimental `--kv-mode kvhist20` saves `4.32 GiB` at 32K (`10.65 → 6.33 GiB`, `51.9 vs 41.0 tok/s`) with a measured 2-bit fidelity drop (`GSM8K-100: 94% → 50%`), so `--kv-mode fp16` stays default. See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/pareto-runtime-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/pareto-runtime-light.svg">
-    <img alt="SphereLUT Stage 5.3 GPU and CPU Pareto Frontier vs llama.cpp" src="assets/pareto-runtime-light.svg" width="100%">
+    <img alt="SphereLUT v2.2 Qwen3-14B and Qwen2.5 GPU and CPU Decode Frontier vs llama.cpp" src="assets/pareto-runtime-light.svg" width="100%">
   </picture>
 </p>
 
 ## 60-Second Quickstart & Verification
 
 ```bash
-# 1. Build zero-Python C++20 runtime (or download v2.1.0 Release binaries)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_NATIVE=ON && cmake --build build -j 4
+# 1. Build zero-Python C++20 runtime (Windows MSVC: pass --config Release)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPHERELUT_NATIVE=ON && cmake --build build --config Release -j 4
 
-# 2. Speculative OpenAI agentic server (checkpoints: jdendres93/SphereLUT-Qwen2.5-Instruct)
-./build/spherelut-cli --model qwen25_7b_instruct_k4_5st_2.56b_qat.slm \
-  --draft-model qwen25_0p5b_instruct_k4_8st_distill7b.slm --draft-k 2 \
-  --backend cuda --head-mode fp16 --draft-head-mode mips10 --prefix-cache --serve --port 8080
+# 2. Speculative Qwen3-14B OpenAI server (native reasoning_content, tools, CRANE, --prefix-cache)
+./build/spherelut-cli --model qwen3_14b_k4_5st_2.56b_qat.slm \
+  --draft-model qwen3_0p6b_k4_8st_4.06b.slm --draft-k 2 \
+  --backend cuda --kv-mode fp16 --head-mode fp16 --draft-head-mode mips10 \
+  --thinking auto --prefix-cache --serve --port 8080
 
-# 3. Verify 26 Lean 4.36.0 theorems + 5 neg controls + pytest
-cd lean && lake env lean -D warningAsError=true -D warn.sorry=true SpecGrammarProof.lean && cd ..
+# 3. Verify 32 audited Lean 4.36.0 theorems (+ 7 neg controls) & pytest
+cd lean && lake env lean -D warningAsError=true -D warn.sorry=true Challenge.lean && cd ..
 pytest tests/ -q
 ```
 
 ## Deep-Dive Documentation
 
-- **Benchmarks & 5-Engine Scorecard:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) · **CLI & Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- **Releases:** [`v2.1.0`](docs/v2.1.0_release_notes.md) · [`v2.0.0`](docs/v2.0.0_release_notes.md) · [`v1.1.0`](docs/v1.1.0_release_notes.md) · **Paper:** [`paper/main.tex`](paper/main.tex) ([PDF](https://jordanendres.com/papers/spherelut.pdf))
-- **Checkpoints & Index:** [HF Instruct](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct) · [HF Base](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5) · [`llms.txt`](llms.txt) · [`AGENTS.md`](AGENTS.md) · [`SHA256SUMS.txt`](SHA256SUMS.txt) · Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)
+- **Benchmarks & 5-Engine Scorecards:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) · **CLI & Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Releases:** [`v2.2.0`](docs/v2.2.0_release_notes.md) · [`v2.1.0`](docs/v2.1.0_release_notes.md) · [`v2.0.0`](docs/v2.0.0_release_notes.md) · [`v1.1.0`](docs/v1.1.0_release_notes.md) · **Paper:** [`paper/main.tex`](paper/main.tex) ([PDF](https://jordanendres.com/papers/spherelut.pdf))
+- **Checkpoints & Index:** [`hf_qwen3/`](hf_qwen3/README.md) · [HF Qwen2.5 Instruct](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct) · [HF Qwen2.5 Base](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5) · [`llms.txt`](llms.txt) · [`AGENTS.md`](AGENTS.md) · [`SHA256SUMS.txt`](SHA256SUMS.txt) · Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)
 
 <details>
-<summary>BibTeX Citation (SphereLUT v2.1.0)</summary>
+<summary>BibTeX Citation (SphereLUT)</summary>
 
 ```bibtex
 @software{endres2026spherelut,
   author    = {Jordan D. Endres},
-  title     = {SphereLUT and SpecGrammarLUT: Zero-Mul K(4) Instruct LLM Runtime, Speculative Tool-Calling, Prefix-Cache & Lean 4.36.0 Proofs},
+  title     = {SphereLUT and SpecGrammarLUT: Zero-Mul K(4) Lattice-Native LLM Runtime for Qwen3 & Qwen2.5, Speculative Tool-Calling, Native Thinking CRANE & Lean 4.36.0 Proofs},
   year      = {2026},
   month     = dec,
-  version   = {2.1.0},
+  version   = {2.2.0},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.25315005},
-  url       = {https://doi.org/10.5281/zenodo.25315005}
+  doi       = {10.5281/zenodo.25168960},
+  url       = {https://doi.org/10.5281/zenodo.25168960}
 }
 ```
 

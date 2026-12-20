@@ -39,11 +39,20 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def resolve_slm_path(slm_dir: Path, fname: str) -> Path | None:
+    direct = slm_dir / fname
+    if direct.is_file():
+        return direct
+    matches = sorted(p for p in slm_dir.rglob(fname) if p.is_file())
+    return matches[0] if matches else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Upload SphereLUT .slm checkpoints to HuggingFace Hub")
     parser.add_argument("--repo-id", type=str, default=DEFAULT_REPO_ID)
     parser.add_argument("--hf-dir", type=Path, default=HF_DIR, help="Directory containing README.md and SHA256SUMS.txt")
-    parser.add_argument("--slm-dir", type=Path, required=True, help="Directory containing the .slm file(s) to upload")
+    parser.add_argument("--slm-dir", type=Path, required=True, help="Directory (searched recursively) containing the .slm file(s) to upload")
+    parser.add_argument("--version", type=str, default="v2.2.0", help="Release version label for HF commit messages")
     parser.add_argument("--only", type=str, nargs="*", default=None, help="Optional subset of checkpoint filenames to verify & upload")
     parser.add_argument("--skip-hash", action="store_true", help="Skip pre-upload SHA-256 check (not recommended)")
     parser.add_argument("--dry-run", action="store_true", help="Verify files and hashes without uploading")
@@ -60,14 +69,21 @@ def main() -> None:
             print(f"ERROR: unknown --only checkpoint(s) not in {sums_path}: {sorted(unknown)}", file=sys.stderr)
             sys.exit(1)
 
-    missing = [fn for fn, _ in expected if not (args.slm_dir / fn).is_file()]
+    resolved: dict[str, Path] = {}
+    missing: list[str] = []
+    for fn, _ in expected:
+        p = resolve_slm_path(args.slm_dir, fn)
+        if p is None:
+            missing.append(fn)
+        else:
+            resolved[fn] = p
     if missing:
-        print(f"ERROR: missing .slm files in {args.slm_dir}: {missing}", file=sys.stderr)
+        print(f"ERROR: missing .slm files under {args.slm_dir}: {missing}", file=sys.stderr)
         sys.exit(1)
 
     if not args.skip_hash:
         for fn, exp_sha in expected:
-            p = args.slm_dir / fn
+            p = resolved[fn]
             print(f"[hash] Verifying {fn} ({p.stat().st_size / (1024**3):.2f} GiB)...", flush=True)
             got = sha256_file(p)
             if got != exp_sha:
@@ -90,17 +106,17 @@ def main() -> None:
             path_in_repo=path_in_repo,
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message=f"Update {path_in_repo} for SphereLUT v2.0.0",
+            commit_message=f"Update {path_in_repo} for SphereLUT {args.version}",
         )
     for fn, _ in expected:
-        p = args.slm_dir / fn
+        p = resolved[fn]
         print(f"[upload] {fn} ({p.stat().st_size / (1024**3):.2f} GiB) -> {args.repo_id}", flush=True)
         api.upload_file(
             path_or_fileobj=str(p),
             path_in_repo=fn,
             repo_id=args.repo_id,
             repo_type="model",
-            commit_message=f"Upload {fn} (SphereLUT v2.0.0, SHA-256 verified)",
+            commit_message=f"Upload {fn} (SphereLUT {args.version}, SHA-256 verified)",
         )
     print(f"[done] Uploaded all checkpoints cleanly to https://huggingface.co/{args.repo_id}")
 

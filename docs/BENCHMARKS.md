@@ -1,6 +1,35 @@
-# SphereLUT & SpecGrammarLUT (`v2.1.0`) Benchmarks, Ablations & Trade-Offs
+# SphereLUT & SpecGrammarLUT (`v2.2.0`) Benchmarks, Ablations & Trade-Offs
 
-Companion benchmark reference to [`../README.md`](../README.md). Release-specific deep dives live in [`v2.1.0_release_notes.md`](v2.1.0_release_notes.md), [`v2.0.0_release_notes.md`](v2.0.0_release_notes.md), and [`v1.1.0_release_notes.md`](v1.1.0_release_notes.md); raw JSON logs live in [`../results/v2_1/`](../results/v2_1/), [`../results/v2/`](../results/v2/), and [`../results/stage5/runtime/`](../results/stage5/runtime/).
+Companion benchmark reference to [`../README.md`](../README.md). Release-specific deep dives live in [`v2.2.0_release_notes.md`](v2.2.0_release_notes.md), [`v2.1.0_release_notes.md`](v2.1.0_release_notes.md), [`v2.0.0_release_notes.md`](v2.0.0_release_notes.md), and [`v1.1.0_release_notes.md`](v1.1.0_release_notes.md); raw JSON logs live in [`../results/v2_2/`](../results/v2_2/), [`../results/v2_1/`](../results/v2_1/), [`../results/v2/`](../results/v2/), and [`../results/stage5/runtime/`](../results/stage5/runtime/).
+
+## SphereLUT v2.2.0 (`Qwen/Qwen3-14B` `5x K(4)` + `0.6B` Draft) Canonical 5-Engine Scorecard
+
+Full machine-readable telemetry lives in [`../results/v2_2/v220_qwen3_scorecard.json`](../results/v2_2/v220_qwen3_scorecard.json), [`../results/v2_2/v220_quiescent_sweep.json`](../results/v2_2/v220_quiescent_sweep.json), [`../results/v2_2/v220_kvhist20_32k_gate.json`](../results/v2_2/v220_kvhist20_32k_gate.json), and [`../results/v2_2/microore_v2_qwen3_report.json`](../results/v2_2/microore_v2_qwen3_report.json). All 5 engines ran identical native Qwen3 ChatML prompts at `T = 0`, `FP16-KV` (`enable_thinking=false` on GSM8K/IFEval/Tools/JSON-50; `enable_thinking=true` on CRANE-64 & MATH-500 `max_tokens=4096`, strict visible-answer-only grading). `bf16_ref` (`3/3` exact prefix match vs PyTorch BF16) ran all full Thinking-OFF suites + CRANE-64 + deterministic level-stratified `N=100` (`20/level` L1..L5) `MATH-500`.
+
+### 1. Canonical 5-Engine, 6-Suite `Qwen3-14B` Accuracy
+
+| Engine | GSM8K (`1,319`, off) | IFEval Prompt (`541`, off) | Tool-Calling Sch / Exact (`64`) | JSON-50 (`50`) | CRANE-64 (`64`, on) | MATH-500 (`500`, on, `4096`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **BF16 `Qwen3-14B` (Lossless Ref)** | `1251/1319` (`94.84%`) | `459/541` (`84.84%`) | `59/64` (`92.2%`) / `59/64` (`92.2%`) | `50/50` (`100%`) | `23.4% → 43.8%` (`+20.3 pp`) | `71/100` (`71.00%`) [non-trunc `95.95%`] |
+| **SphereLUT v2.2 (`5x K(4)` + `0.6B`)** | **`1203/1319` (`91.21%`)** | **`443/541` (`81.89%`)** | **`64/64` (`100%`) / `60/64` (`93.75%`)** | **`50/50` (`100%`)** | **`1.6% → 78.1%` (`+76.6 pp`)** | **`53.00%` [non-trunc `96.72%`] / 3072-JF `75.00%`** |
+| `llama.cpp IQ2_XS` (`4.37 GiB`) | `1185/1319` (`89.84%`) | `432/541` (`79.85%`) | `59/64` (`92.2%`) / `58/64` (`90.6%`) | `50/50` (`100%`) | `3.1% → 76.6%` (`+73.4 pp`) | `56.40%` [non-trunc `97.32%`] |
+| `llama.cpp Q2_K` (`5.36 GiB`) | `1222/1319` (`92.65%`) | `452/541` (`83.55%`) | `59/64` (`92.2%`) / `59/64` (`92.2%`) | `50/50` (`100%`) | `9.4% → 39.1%` (`+29.7 pp`) | `59.80%` [non-trunc `96.42%`] |
+| `llama.cpp Q4_K_M` (`8.38 GiB`) | `1248/1319` (`94.62%`) | `457/541` (`84.47%`) | `59/64` (`92.2%`) / `59/64` (`92.2%`) | `50/50` (`100%`) | `21.9% → 34.4%` (`+12.5 pp`) | `63.60%` [non-trunc `97.25%`] |
+
+### 2. Quiescent `B = 1` 5-Repeat `Qwen3-14B` Speedups, `kvhist20` 32K Gate & Footprint
+
+Measured in a fresh zero-PyTorch process (`free = 14,418 MiB`, `util = 3%`, `13.2 W`, `Ollama = 0`, 5 repeats, `n_boot = 5,000` paired cluster bootstrap CIs; `0` greedy mismatches across all 96 prompts):
+
+| Workload (`Qwen3-14B`, `B = 1`) | Target-Only (`k=0`) | **SphereLUT v2.2 Pair (`k=2, mips10`)** | vs. Target | `llama.cpp` (`IQ2_XS` / `Q2_K` / `Q4_K_M` / `BF16`) | Speedup vs. `llama.cpp` |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **Free ChatML (`32p`)** | `77.01 tok/s` | **`123.48 tok/s`** (`α=54.6%`) | **`1.60×`** | `108.07` / `94.88` / `66.69` / `2.89 tok/s` | **`1.14×` / `1.30×` / `1.85×` / `42.8×`** (`p=0.0002`) |
+| **JSON + CRANE (`32p`)** | `86.73 tok/s` | **`149.89 tok/s`** (`α=74.7%`) | **`1.73×`** | `105.84` / `93.23` / `65.83` / `2.31 tok/s` | **`1.58×` / `1.98×` / `2.81×` / `79.6×`** (`p=0.0002`) |
+| **Tool-Calling (`32p`)** | `172.38 tok/s` | **`231.60 tok/s`** (**`α=100.0%`**) | **`1.34×`** | `106.65` / `94.86` / `66.54` / `2.90 tok/s` | **`2.68×` / `3.02×` / `4.30×` / `98.8×`** (`p=0.0002`) |
+| **4-Turn `--prefix-cache` TTFT** | `10,789.4 ms` (OFF) | **`372.7 ms` (ON)** | **`28.95×`** | `2,771` reused tokens (`0 B` extra VRAM) | `28.95×` TTFT reduction |
+
+- **Transparent Footprint:** `Qwen3-14B 5x K(4)` uses `2.5625 bpd` packed body (`3.94 GiB`) + GPU-resident BF16 `lm_head` (`1.45 GiB`) = **`5.39 GiB` GPU weights**, **`6.26 GiB` active VRAM** standalone / **`7.30 GiB`** with `0.6B` draft (`4K FP16-KV`), and **`6.84 GiB` disk** (`embed_tokens` stays host-only at `0 GiB` GPU VRAM).
+- **Controlled `Qwen3-0.6B` Draft Ablation:** Pure `8x K(4)` PTQ (`qwen3_0p6b_k4_8st_4.06b.slm`) beat off-policy hybrid-corpus distillation (`qwen3_0p6b_k4_8st_4.06b_distill14b.slm`) on every benchmark suite against locked `Qwen3-14B QAT` (`KG0: 145.83 vs 142.81 tok/s, α=73.1% vs 69.4%`; `GSM8K-6: α=80.3% vs 78.1%`; `MATH-500-6: α=72.4% vs 72.2%`; `0` mismatches) because Alibaba already strong-to-weak on-policy distilled `Qwen3-0.6B` on ChatML/`<think>`/tool trajectories.
+- **`kvhist20` 32K Long-Context Gate:** Cuts 32K active VRAM by **`4.320 GiB`** (`10.650 → 6.330 GiB`) and lifts 32K decode **`+26.6%`** (`41.0 → 51.9 tok/s`), with verified CUDA/CPU `kvhist20` parity (`cos = 0.9917`), while 2.0-bit KV across 40 layers degrades reasoning (`WT2 cos = 0.874`, `KL = 0.946`, `GSM8K-100: 94% → 50%`). `--kv-mode fp16` remains default.
 
 ## SphereLUT v2.1.0 (`Qwen2.5-7B-Instruct` + Agentic Runtime) Canonical 5-Engine Scorecard
 
