@@ -32,7 +32,7 @@ Pre-quantized, SHA-256-verified `.slm` v1 checkpoints for **[SphereLUT v2.2.0 (`
 
 - **Code, Runtime & 32 Audited Lean 4.36.0 Theorems (+ 7 Neg Controls):** [github.com/inSeas0n/SphereLUT](https://github.com/inSeas0n/SphereLUT) (`MIT OR Apache-2.0`)
 - **Technical Preprint (PDF):** [jordanendres.com/papers/spherelut.pdf](https://jordanendres.com/papers/spherelut.pdf)
-- **Zenodo Concept DOI:** [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)
+- **Zenodo Archival DOI (`v2.2.0`):** [`10.5281/zenodo.25451108`](https://doi.org/10.5281/zenodo.25451108) (Concept: [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960))
 - **Qwen2.5 Checkpoints:** [jdendres93/SphereLUT-Qwen2.5-Instruct](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct) · [jdendres93/SphereLUT-Qwen2.5](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5)
 - **Interactive Explorer:** [jordanendres.com/spherelut](https://jordanendres.com/spherelut)
 - **Derived Upstream Models:** `Qwen/Qwen3-14B` and `Qwen/Qwen3-0.6B` (`Apache-2.0`)

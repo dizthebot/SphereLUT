@@ -45,13 +45,13 @@ sources:
   - title: "SphereLUT & Dual-Bent K(4): Dequantization-Free Lattice-Native LLM Runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 Formal Proofs"
     authors:
       - "Jordan D. Endres"
-    id: "https://doi.org/10.5281/zenodo.25315005"
+    id: "https://doi.org/10.5281/zenodo.25451108"
     type: "article"
-    location: "Section 2 & Table 1 (DualBentK4, RmsRescaling, and SpecGrammarLUT Theorems T1-T5b)"
+    location: "Section 2 & Table 1 (DualBentK4, RmsRescaling, SpecGrammarLUT T1-T5b/T6b, and QkNormRotation T6a)"
     relationship: "formalizes"
     license: "CC-BY-4.0"
     author_endorsement: "participated"
-    note: "Version v2.1.0 DOI: https://doi.org/10.5281/zenodo.25315005; Concept DOI: https://doi.org/10.5281/zenodo.25168960; manuscript source at paper/main.tex."
+    note: "Version v2.2.0 DOI: https://doi.org/10.5281/zenodo.25451108; Concept DOI: https://doi.org/10.5281/zenodo.25168960; manuscript source at paper/main.tex."
 
 related_formalizations:
   - id: "https://github.com/pmhayden/passive-quantum-memory"
