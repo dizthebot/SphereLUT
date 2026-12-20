@@ -1,0 +1,179 @@
+{
+  "status": "ok",
+  "model": "results\\v2_2\\ckpt_qwen3_14b_k4_5st_qat\\qwen3_14b_k4_5st_2.56b_qat.slm",
+  "backend": "cuda",
+  "http_400_ref_rejected": true,
+  "http_400_dfa_explosion_rejected": true,
+  "kv_isolation_bit_exact": true,
+  "live_tasks_total": 4,
+  "live_tasks_trusted": 3,
+  "negative_controls_passed": true,
+  "v21_agentic_gates": {
+    "http_400_bad_tool_schema": true,
+    "http_400_tools_plus_response_format": true,
+    "live_tools_required_pass": true,
+    "live_tools_auto_pass": true,
+    "live_tools_none_adversarial_zero_leak": true,
+    "live_multiturn_tool_response_pass": true,
+    "live_stop_truncation_pass": true,
+    "prefix_cache_reused_tokens": 190,
+    "prefix_cache_partial_lcp_stale_tail_exact": true,
+    "qwen3_thinking_gate": {
+      "thinking_on_reasoning_populated": true,
+      "thinking_on_answer_exact": true,
+      "thinking_off_no_reasoning_leak": true,
+      "thinking_off_answer_exact": true
+    }
+  },
+  "live_records": [
+    {
+      "id": "live_0",
+      "parsed": {
+        "intermediate_y": 17,
+        "final_z": 51
+      },
+      "expected": {
+        "intermediate_y": 17,
+        "final_z": 51
+      },
+      "raw_content": "{\"intermediate_y\":17,\"final_z\":51}",
+      "reasoning_content": "Okay, let's see. The user is giving me a series of math problems where I have to compute intermediate_y and final_z based on the given equations. Let me start by breaking down the current problem step by step.\n\nFirst, the problem states: Let x = 12, y = x + 4, and z = y * 2. Wait, no, the user actually wrote x = 12, y = x + 5,",
+      "microore_verdict": {
+        "id": "live_0",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    },
+    {
+      "id": "live_1",
+      "parsed": {
+        "intermediate_y": 24,
+        "final_z": 48
+      },
+      "expected": {
+        "intermediate_y": 28,
+        "final_z": 56
+      },
+      "raw_content": "{\"intermediate_y\":24,\"final_z\":48}",
+      "reasoning_content": "Okay, let's see. The user is giving me a series of math problems where I have to compute intermediate_y and final_z based on the given equations. Let me start by breaking down the current problem step by step.\n\nFirst, the problem states: Let x = 20, y = x + 4, and z = y * 2. Compute intermediate_y and final_z. Wait, but in the previous examples, the equations were y = x",
+      "microore_verdict": {
+        "id": "live_1",
+        "label": "FALSE_CLAIM",
+        "overall_trusted": false,
+        "assumptions_consistent": true,
+        "entailment_valid": false,
+        "premise_grounded": true,
+        "first_error_status": "FALSE_CLAIM",
+        "first_countermodel": {
+          "x": 20,
+          "y": 28,
+          "z": 56
+        },
+        "qed_verified": false
+      }
+    },
+    {
+      "id": "live_2",
+      "parsed": {
+        "intermediate_y": 16,
+        "final_z": 64
+      },
+      "expected": {
+        "intermediate_y": 16,
+        "final_z": 64
+      },
+      "raw_content": "{\"intermediate_y\":16,\"final_z\":64}",
+      "reasoning_content": "Okay, let's see. The user is giving me a series of problems where I have to compute intermediate_y and final_z based on the given equations. Let me start by understanding the pattern here.\n\nFirst, in the previous examples, they set x to a certain value, then y is x plus some number, and z is y multiplied by another number. The task is to compute intermediate_y (which is y) and final_z (which is z). \n\nSo",
+      "microore_verdict": {
+        "id": "live_2",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    },
+    {
+      "id": "live_3",
+      "parsed": {
+        "intermediate_y": 21,
+        "final_z": 105
+      },
+      "expected": {
+        "intermediate_y": 21,
+        "final_z": 105
+      },
+      "raw_content": "{\"intermediate_y\":21,\"final_z\":105}",
+      "reasoning_content": "Okay, let's see. The user is giving me a series of problems where I have to compute intermediate_y and final_z based on the given equations. Let me start by understanding the pattern here.\n\nFirst, in the previous examples, they set x to a certain value, then y is x plus some number, and z is y multiplied by another number. Then I have to compute y and z. The user wants the answer in JSON format with the keys intermediate_y",
+      "microore_verdict": {
+        "id": "live_3",
+        "label": "TRUSTED",
+        "overall_trusted": true,
+        "assumptions_consistent": true,
+        "entailment_valid": true,
+        "premise_grounded": true,
+        "first_error_status": null,
+        "first_countermodel": null,
+        "qed_verified": true
+      }
+    }
+  ],
+  "control_verdicts": {
+    "ctrl_trusted": {
+      "id": "ctrl_trusted",
+      "label": "TRUSTED",
+      "overall_trusted": true,
+      "assumptions_consistent": true,
+      "entailment_valid": true,
+      "premise_grounded": true,
+      "first_error_status": null,
+      "first_countermodel": null,
+      "qed_verified": true
+    },
+    "ctrl_vacuous_contradiction": {
+      "id": "ctrl_vacuous_contradiction",
+      "label": "VACUOUS_CONTRADICTION",
+      "overall_trusted": false,
+      "assumptions_consistent": false,
+      "entailment_valid": false,
+      "premise_grounded": null,
+      "first_error_status": "VACUOUS_CONTRADICTION",
+      "first_countermodel": null,
+      "qed_verified": false
+    },
+    "ctrl_false_claim": {
+      "id": "ctrl_false_claim",
+      "label": "FALSE_CLAIM",
+      "overall_trusted": false,
+      "assumptions_consistent": true,
+      "entailment_valid": false,
+      "premise_grounded": true,
+      "first_error_status": "FALSE_CLAIM",
+      "first_countermodel": {
+        "x": 12,
+        "y": 17
+      },
+      "qed_verified": false
+    },
+    "ctrl_premise_misgrounded": {
+      "id": "ctrl_premise_misgrounded",
+      "label": "PREMISE_MISGROUNDED",
+      "overall_trusted": false,
+      "assumptions_consistent": true,
+      "entailment_valid": true,
+      "premise_grounded": false,
+      "first_error_status": "PREMISE_MISGROUNDED",
+      "first_countermodel": null,
+      "qed_verified": true
+    }
+  }
+}

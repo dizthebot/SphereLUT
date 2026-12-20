@@ -51,8 +51,6 @@ if str(REPO_ROOT) not in sys.path:
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from lattice_llm.eval_harness import mcnemar_exact_p, wilson_ci_95  # noqa: E402
-from scripts.run_v200_quiescent_sweep import _build_50_live_json_schemas  # noqa: E402
 from scripts.run_v210_quiescent_sweep import (  # noqa: E402
     _build_free_chatml_32,
     _build_json_crane_32,
@@ -60,6 +58,31 @@ from scripts.run_v210_quiescent_sweep import (  # noqa: E402
     _build_tool_calling_32,
     _paired_cluster_speedup_ci,
 )
+
+
+def wilson_ci_95(k: int, n: int) -> tuple[float, float]:
+    """Exact 95% Wilson score CI (pure math, zero torch/scipy imports)."""
+    if n <= 0:
+        return 0.0, 0.0
+    z = 1.959963984540054
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n)) / denom
+    return round(max(0.0, center - half), 5), round(min(1.0, center + half), 5)
+
+
+def mcnemar_exact_p(ref_correct: list[bool], q_correct: list[bool]) -> float:
+    """Exact two-sided paired McNemar binomial p-value (pure math, zero torch/scipy)."""
+    assert len(ref_correct) == len(q_correct)
+    b = sum(1 for r, q in zip(ref_correct, q_correct, strict=True) if r and not q)
+    c = sum(1 for r, q in zip(ref_correct, q_correct, strict=True) if not r and q)
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(k + 1))
+    return min(1.0, 2.0 * tail / (2**n))
 
 CLI_EXE = REPO_ROOT / "runtime" / "build" / "spherelut-cli.exe"
 LLAMA_SERVER_EXE = Path(r"C:\Tools\llama.cpp\llama-server.exe")
@@ -700,13 +723,17 @@ def run_stage_kvhist(
                 if proc.returncode != 0:
                     raise RuntimeError(f"kvhist sweep failed ctx={ctx_len} kv={kv_mode}:\n{proc.stderr}")
                 out = json.loads(proc.stdout.strip().splitlines()[-1])
+                n_prompt = int(out["prompt_tokens"])
+                n_pred = int(out["n_predict"])
+                pref_ms = float(out["prefill_ms"])
+                dec_ms = float(out["decode_ms"])
                 entry[kv_mode] = {
-                    "n_prompt": int(out["n_prompt"]),
-                    "n_predict": int(out["n_predict"]),
-                    "prefill_ms": round(float(out["prefill_ms"]), 2),
-                    "prefill_tok_s": round(float(out["prefill_tok_s"]), 2),
-                    "decode_ms": round(float(out["decode_ms"]), 2),
-                    "decode_tok_s": round(float(out["decode_tok_s"]), 2),
+                    "n_prompt": n_prompt,
+                    "n_predict": n_pred,
+                    "prefill_ms": round(pref_ms, 2),
+                    "prefill_tok_s": round(n_prompt / max(pref_ms * 1e-3, 1e-9), 2),
+                    "decode_ms": round(dec_ms, 2),
+                    "decode_tok_s": round(n_pred / max(dec_ms * 1e-3, 1e-9), 2),
                     "peak_vram_gib": round(float(out["peak_vram_gib"]), 4),
                     "active_mem_gib": round(float(out["active_mem_gib"]), 4),
                 }
@@ -914,7 +941,6 @@ def main() -> None:
     if not draft_head_mode:
         draft_head_mode = "mips10"
 
-    _ = _build_50_live_json_schemas  # keep import validated
     if args.stage in ("sweep", "all"):
         run_stage_sweep(
             target_slm=args.target_slm,

@@ -532,13 +532,15 @@ def main() -> int:
                         "messages": [{"role": "user", "content": "What is 19 + 23?"}],
                         "chat_template_kwargs": {"enable_thinking": True},
                         "max_think_tokens": 96,
-                        "max_tokens": 160,
+                        "max_tokens": 256,
                         "temperature": 0.0,
                     },
                 )
                 assert st_ton == 200
                 m_ton = r_ton["choices"][0]["message"]
-                assert bool(m_ton.get("reasoning_content")) and "42" in str(m_ton.get("content") or "")
+                assert bool(m_ton.get("reasoning_content")) and "42" in str(m_ton.get("content") or ""), (
+                    f"Qwen3 thinking-ON gate mismatch: {m_ton!r} | timings={r_ton.get('timings')!r}"
+                )
                 st_toff, r_toff = _http_post_json(
                     f"{base_url}/v1/chat/completions",
                     {
@@ -665,7 +667,7 @@ def main() -> int:
             },
         }
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(json.dumps({
             "status": "ok",
             "live_trusted": f"{live_trusted}/{len(live_tasks)}",
