@@ -1,7 +1,7 @@
 """Phase 2 Milestone M3: Canonical 5-Engine 6-Suite Evaluation Harness for SphereLUT v2.2.0 (Qwen3-14B).
 
 Evaluates all 5 engines under identical native Qwen3 ChatML prompts (`T = 0`, `FP16-KV`):
-  1. `spherelut_v22`: Final QAT `Qwen3-14B 5x K(4)` (`2.5625 bpd`) + 14B-distilled `Qwen3-0.6B 8x K(4)`
+  1. `spherelut_v22`: Final QAT `Qwen3-14B 5x K(4)` (`2.5625 bpd`) + locked `Qwen3-0.6B 8x K(4)` draft (`mips10`, `k=2`)
   2. `llamacpp_iq2_xs`: `llama.cpp b12987` `Qwen_Qwen3-14B-IQ2_XS.gguf` (`-ngl 99 -fa on --jinja`)
   3. `llamacpp_q2_k`: `llama.cpp b12987` `Qwen_Qwen3-14B-Q2_K.gguf` (`-ngl 99 -fa on --jinja`)
   4. `llamacpp_q4_k_m`: `llama.cpp b12987` `Qwen_Qwen3-14B-Q4_K_M.gguf` (`-ngl 99 -fa on --jinja`)
@@ -140,7 +140,7 @@ def _check_canonical_bpe(tokenizer: Any, text: str) -> bool:
 
 
 class _HttpChatClient:
-    def __init__(self, base_url: str, timeout: float = 480.0) -> None:
+    def __init__(self, base_url: str, timeout: float = 7200.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -346,12 +346,14 @@ def _verify_bf16_gguf_vs_pytorch(bf16_gguf: Path, *, bf16_ngl: int = 14) -> dict
     model.eval()
 
     # Use layer-streamed GPU next-token logit cosine + 16-token greedy prefix check (<= 5 GiB VRAM)
+    import copy
+
     inner: Any = model.model
     dev = torch.device("cuda")
     inner.rotary_emb.to(dev)
     inner.norm.to(dev)
     model.lm_head.to(dev)
-    gpu_layer = inner.layers[0].to(dev)
+    gpu_layer = copy.deepcopy(inner.layers[0]).to(dev)
     gpu_layer_params = [p.data for p in gpu_layer.parameters()]
     gpu_layer_bufs = [b.data for b in gpu_layer.buffers()]
 
@@ -374,15 +376,12 @@ def _verify_bf16_gguf_vs_pytorch(bf16_gguf: Path, *, bf16_ngl: int = 14) -> dict
                 pos = torch.arange(cur_ids.shape[1], device=dev).unsqueeze(0)
                 pos_emb = inner.rotary_emb(h, pos)
                 for l_idx in range(len(inner.layers)):
-                    if l_idx == 0:
-                        out = gpu_layer(h, position_ids=pos, position_embeddings=pos_emb)
-                    else:
-                        for dst, src in zip(gpu_layer_params, inner.layers[l_idx].parameters(), strict=True):
-                            dst.copy_(src.data, non_blocking=True)
-                        for dst, src in zip(gpu_layer_bufs, inner.layers[l_idx].buffers(), strict=True):
-                            dst.copy_(src.data, non_blocking=True)
-                        gpu_layer.self_attn.layer_idx = l_idx
-                        out = gpu_layer(h, position_ids=pos, position_embeddings=pos_emb)
+                    for dst, src in zip(gpu_layer_params, inner.layers[l_idx].parameters(), strict=True):
+                        dst.copy_(src.data)
+                    for dst, src in zip(gpu_layer_bufs, inner.layers[l_idx].buffers(), strict=True):
+                        dst.copy_(src.data)
+                    gpu_layer.self_attn.layer_idx = l_idx
+                    out = gpu_layer(h, position_ids=pos, position_embeddings=pos_emb)
                     h = out[0] if isinstance(out, tuple) else out
                 logits = model.lm_head(inner.norm(h[:, -1:, :])).squeeze(1)
                 nt = int(logits.argmax(dim=-1).item())
@@ -657,18 +656,35 @@ def _run_engine_suites(
                         print(f"  [{engine_id}:{suite_key}] {done_n}/{len(items)} ({dt:.1f}s)", flush=True)
             else:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as ex:
-                    batch_sz = max(concurrency * 4, 8)
-                    for b0 in range(0, len(todo), batch_sz):
-                        chunk = todo[b0 : b0 + batch_sz]
-                        futs = {ex.submit(worker_fn, it): str(it["id"] if "id" in it else it["name"]) for it in chunk}
-                        for fut in concurrent.futures.as_completed(futs):
-                            key = futs[fut]
+                    it_iter = iter(todo)
+                    in_flight: dict[concurrent.futures.Future[dict[str, Any]], str] = {}
+
+                    def _submit_next() -> bool:
+                        try:
+                            nxt = next(it_iter)
+                        except StopIteration:
+                            return False
+                        k = str(nxt["id"] if "id" in nxt else nxt["name"])
+                        in_flight[ex.submit(worker_fn, nxt)] = k
+                        return True
+
+                    for _ in range(min(concurrency, len(todo))):
+                        _submit_next()
+
+                    while in_flight:
+                        done_futs, _ = concurrent.futures.wait(
+                            in_flight.keys(), return_when=concurrent.futures.FIRST_COMPLETED
+                        )
+                        for fut in done_futs:
+                            key = in_flight.pop(fut)
                             rec = fut.result()
                             _append_suite_record(state_dir, engine_id, suite_key, key, rec, write_lock)
                             cache[key] = rec
                             done_n += 1
-                        dt = time.perf_counter() - t0
-                        print(f"  [{engine_id}:{suite_key}] {done_n}/{len(items)} ({dt:.1f}s)", flush=True)
+                            _submit_next()
+                            if done_n % max(concurrency * 2, 10) == 0 or done_n == len(items):
+                                dt = time.perf_counter() - t0
+                                print(f"  [{engine_id}:{suite_key}] {done_n}/{len(items)} ({dt:.1f}s)", flush=True)
             return cache
 
         # 1. GSM8K (1,319, thinking=OFF)
@@ -983,6 +999,7 @@ def build_scorecard(
     bf16_spotcheck: dict[str, Any] | None,
     bf16_math500_n: int = 100,
     bf16_np16_probe: dict[str, Any] | None = None,
+    spherelut_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     engines_raw: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
     for eng in ALL_ENGINES:
@@ -1136,6 +1153,7 @@ def build_scorecard(
     return {
         "schema_version": "spherelut_v220_qwen3_scorecard_v1",
         "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "spherelut_config": spherelut_config or {},
         "gguf_manifest_source": gguf_manifest.get("source_family"),
         "bf16_gguf_vs_pytorch_spotcheck": bf16_spotcheck,
         "bf16_np16_probe": bf16_np16_probe,
@@ -1160,7 +1178,7 @@ def write_scorecard_md(scorecard: dict[str, Any], out_md: Path) -> None:
         return f"{d['n_correct']}/{d['n_total']} ({d['accuracy_pct']:.2f}%)"
 
     lines = [
-        "# SphereLUT v2.2.0 (`Qwen/Qwen3-14B` `5x K(4)` + Distilled `0.6B`) Canonical 5-Engine 6-Suite Scorecard",
+        "# SphereLUT v2.2.0 (`Qwen/Qwen3-14B` `5x K(4)` + `0.6B` `8x K(4)` Draft) Canonical 5-Engine 6-Suite Scorecard",
         "",
         f"- **Generated UTC:** `{scorecard['generated_utc']}`",
         "- **Protocol:** Identical native Qwen3 ChatML prompts (`T = 0`, `FP16-KV`): Thinking-OFF on GSM8K (`1,319`), IFEval (`541`), Tool-Calling (`64`), 50-Schema JSON (`50`); Thinking-ON on CRANE-64 (`64`) and MATH-500 (`500`, `max_tokens=4096`).",
@@ -1244,6 +1262,12 @@ def main() -> None:
     if np16_path.is_file():
         bf16_np16_probe = json.loads(np16_path.read_text(encoding="utf-8"))
 
+    spherelut_cfg = {
+        "target_slm": str(args.target_slm),
+        "draft_slm": str(args.draft_slm),
+        "draft_k": int(draft_k),
+        "draft_head_mode": str(draft_head_mode),
+    }
     if not args.aggregate_only:
         engines = [e.strip() for e in args.engines.split(",") if e.strip()]
         suites = [s.strip() for s in args.suites.split(",") if s.strip()]
@@ -1284,6 +1308,7 @@ def main() -> None:
                 bf16_spotcheck=bf16_spot,
                 bf16_math500_n=args.bf16_math500_n,
                 bf16_np16_probe=bf16_np16_probe,
+                spherelut_config=spherelut_cfg,
             )
             _atomic_write_json(args.out_json, sc)
             write_scorecard_md(sc, args.out_md)
@@ -1295,6 +1320,7 @@ def main() -> None:
         bf16_spotcheck=bf16_spot,
         bf16_math500_n=args.bf16_math500_n,
         bf16_np16_probe=bf16_np16_probe,
+        spherelut_config=spherelut_cfg,
     )
     _atomic_write_json(args.out_json, sc)
     write_scorecard_md(sc, args.out_md)
