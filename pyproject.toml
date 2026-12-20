@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spherelut"
-version = "2.1.0"
-description = "SphereLUT & SpecGrammarLUT: Dequantization-free lattice-native LLM runtime (CUDA sm_89 + AVX-512), Qwen2.5-Instruct speculative & agentic tool-calling/JSON-Schema/CRANE/prefix-cache runtime, Sparse-Logit Group STE QAT, and Lean 4.36.0 proofs"
+version = "2.2.0"
+description = "SphereLUT & SpecGrammarLUT: Dequantization-free lattice-native LLM runtime (CUDA sm_89 + AVX-512) for Qwen3 Dense (14B/0.6B) and Qwen2.5 (7B/3B) with fused QK-RMSNorm, speculative OpenAI tool-calling/JSON-Schema/native <think> CRANE/prefix-cache, Sparse-Logit Group STE QAT, and Lean 4.36.0 proofs"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 authors = [

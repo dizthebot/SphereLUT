@@ -12,7 +12,7 @@
   <a href="https://github.com/inSeas0n/SphereLUT/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/inSeas0n/SphereLUT/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/License-MIT_OR_Apache--2.0-01AD57?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
   <a href="https://jordanendres.com/spherelut"><img src="https://img.shields.io/badge/Explorer-jordanendres.com-3085FF?style=flat-square" alt="Interactive Explorer"></a>
-  <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct"><img src="https://img.shields.io/badge/HuggingFace-Qwen2.5--Instruct-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Checkpoints"></a>
+  <a href="https://huggingface.co/jdendres93/SphereLUT-Qwen3"><img src="https://img.shields.io/badge/HuggingFace-Qwen3--14B-FFD21E?style=flat-square&logo=huggingface&logoColor=black" alt="HuggingFace Qwen3 Checkpoints"></a>
 </p>
 
 <!-- fleet:constellation:start -->
@@ -66,7 +66,7 @@ pytest tests/ -q
 
 - **Benchmarks & 5-Engine Scorecards:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) · **CLI & Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Releases:** [`v2.2.0`](docs/v2.2.0_release_notes.md) · [`v2.1.0`](docs/v2.1.0_release_notes.md) · [`v2.0.0`](docs/v2.0.0_release_notes.md) · [`v1.1.0`](docs/v1.1.0_release_notes.md) · **Paper:** [`paper/main.tex`](paper/main.tex) ([PDF](https://jordanendres.com/papers/spherelut.pdf))
-- **Checkpoints & Index:** [`hf_qwen3/`](hf_qwen3/README.md) · [HF Qwen2.5 Instruct](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct) · [HF Qwen2.5 Base](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5) · [`llms.txt`](llms.txt) · [`AGENTS.md`](AGENTS.md) · [`SHA256SUMS.txt`](SHA256SUMS.txt) · Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)
+- **Checkpoints & Index:** [HF Qwen3](https://huggingface.co/jdendres93/SphereLUT-Qwen3) · [HF Qwen2.5 Instruct](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5-Instruct) · [HF Qwen2.5 Base](https://huggingface.co/jdendres93/SphereLUT-Qwen2.5) · [`llms.txt`](llms.txt) · [`AGENTS.md`](AGENTS.md) · [`SHA256SUMS.txt`](SHA256SUMS.txt) · Concept DOI [`10.5281/zenodo.25168960`](https://doi.org/10.5281/zenodo.25168960)
 
 <details>
 <summary>BibTeX Citation (SphereLUT)</summary>

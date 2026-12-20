@@ -1,5 +1,6 @@
 ---
 license: apache-2.0
+pipeline_tag: text-generation
 base_model: Qwen/Qwen3-14B
 base_model_relation: quantized
 tags:
